@@ -1,0 +1,46 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>几何画板（重制版）</title>
+    <link rel="stylesheet" href="/web/style.css" />
+  </head>
+  <body>
+    <!--
+      参考布局（agents.md 4.5）：菜单栏 / 页面标签 / 图标栏 / 工具栏 / 画布 / 属性面板 + 对象列表 / 状态栏。
+      这一页只是**容器**：每个容器里放什么由 `src/ui/` 的数据模型决定，`chrome.ts` 负责画进去；
+      这里一个按钮、一行属性都不写死，否则「菜单里有的面板里也有」就会变成两处各抄一遍。
+
+      id 是 `src/shell/main.ts` 的 `shellDom()` 那份名字表，改一边必须改另一边。
+      两条分隔条上的 `data-resize` / `data-axis` 是给面板尺寸拖拽认路的（尺寸范围与钳位属 `ui/prefs.ts`，
+      不在这里——禁止事项 4：布局数值只住在布局层，交互与文档代码一个都不许提）。
+    -->
+    <div id="app">
+      <header id="menubar" class="menubar" aria-label="菜单"></header>
+      <nav id="tabbar" class="tabbar" aria-label="页面"></nav>
+      <nav id="rail" class="rail" aria-label="面板开关"></nav>
+      <aside id="palette" class="tools" aria-label="工具"></aside>
+      <div id="split-tools" class="split split-v" data-resize="tools" data-axis="x" role="separator" aria-orientation="vertical" aria-label="工具栏宽度"></div>
+      <main id="stage">
+        <canvas id="board"></canvas>
+      </main>
+      <div id="split-dock" class="split split-v" data-resize="properties" data-axis="x" role="separator" aria-orientation="vertical" aria-label="面板宽度"></div>
+      <div class="dock">
+        <section id="props" class="panel" aria-label="属性面板"></section>
+        <div id="split-props" class="split split-h" data-resize="properties" data-axis="y" role="separator" aria-orientation="horizontal" aria-label="属性面板高度"></div>
+        <section id="objects" class="panel" aria-label="对象列表"></section>
+      </div>
+      <footer id="strip" class="strip">
+        <span id="status"></span>
+        <span id="notice" class="notice" role="status"></span>
+        <span id="error" class="error" role="status"></span>
+        <div id="meter" class="meter"></div>
+      </footer>
+      <!-- 两个浮层：菜单弹出 / 右键菜单共用一个容器，对话框有自己的遮罩层。内容分别由 chrome.ts / dialogs.ts 填 -->
+      <div id="pop" class="pop" hidden></div>
+      <div id="dialogs" class="layer" hidden></div>
+    </div>
+    <script type="module" src="/src/shell/main.ts"></script>
+  </body>
+</html>

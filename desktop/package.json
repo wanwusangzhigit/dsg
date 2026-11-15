@@ -1,0 +1,16 @@
+{
+  "name": "dsg-sketchpad-desktop",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "description": "dsg-sketchpad 的 Electron 桌面壳。Electron 只住在这个子包里，主项目保持零运行时依赖",
+  "main": "main.mjs",
+  "scripts": {
+    "start": "electron --no-sandbox .",
+    "verify": "DSG_VERIFY=1 electron --no-sandbox .",
+    "pack": "node pack.mjs"
+  },
+  "devDependencies": {
+    "electron": "45.2.3"
+  }
+}

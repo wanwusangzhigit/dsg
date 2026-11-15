@@ -1,0 +1,11 @@
+{
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "lib": ["ES2022", "DOM"],
+    "noEmit": true,
+    "declaration": false,
+    "outDir": "dist-web"
+  },
+  "include": ["src/core", "src/render", "src/shell", "src/document", "src/interaction", "src/io", "src/ui"],
+  "exclude": ["node_modules"]
+}

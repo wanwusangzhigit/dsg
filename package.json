@@ -1,0 +1,24 @@
+{
+  "name": "dsg-sketchpad",
+  "version": "0.0.1",
+  "private": true,
+  "type": "module",
+  "description": "几何画板（重制版）— 动态几何环境",
+  "scripts": {
+    "test": "vitest run",
+    "test:quick": "vitest run --exclude 'test/core/fuzz.test.ts'",
+    "test:watch": "vitest",
+    "bench": "vitest bench --run",
+    "typecheck": "tsc --noEmit",
+    "typecheck:web": "tsc -p tsconfig.web.json --noEmit",
+    "dev:web": "node tools/devserver.mjs",
+    "dev:desktop": "npm --prefix desktop start",
+    "verify:web": "node tools/devserver.mjs & S=$!; sleep 1; node tools/shot.mjs; RC=$?; kill $S; exit $RC",
+    "verify:desktop": "npm --prefix desktop run verify",
+    "pack:desktop": "npm --prefix desktop run pack"
+  },
+  "devDependencies": {
+    "typescript": "^5.9.3",
+    "vitest": "^2.1.9"
+  }
+}
