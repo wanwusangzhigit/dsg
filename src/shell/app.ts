@@ -127,6 +127,9 @@ export class App implements ShellHost {
   prefs: UiPrefs;
   /** 演示模式是界面状态：不进 `.gsb`，也不进偏好（4.2 的那条分离） */
   presentation = false;
+  /** 桌面端：演示在另一个窗口/显示器上，编辑窗口保持原样 */
+  private externalPresentationHandler: ((on: boolean) => void) | null = null;
+  private externalPresentationActive = false;
   /** n 等分工具的份数（会话设置，默认 3）：对话框改它，`toolContext()` 再交给工具表 */
   divisions = DEFAULT_DIVISIONS;
   /** 进入演示模式前的相机与工具：退出时原样还回去，演示期间的等比放大不污染文档 */
@@ -275,6 +278,28 @@ export class App implements ShellHost {
   private exportFrame(): ExportFrame {
     const vp = this.page.viewport;
     return { ops: this.frame, widthPx: vp.size.width, heightPx: vp.size.height };
+  }
+
+  /**
+   * 桌面端演示窗口用的「干净画面」：去掉选择框、悬停与预览，只保留画布内容。
+   * 编辑窗口继续正常显示选中态，投影出去的画面不会出现编辑辅助标记。
+   */
+  presentationSvg(): string {
+    const cfg = this.page.config();
+    const ops = buildDisplayList({
+      vp: this.page.viewport,
+      items: this.page.items(),
+      text: this.text,
+      docs: cfg.displayDocs,
+      bgColor: cfg.bgColor,
+      grid: cfg.grid,
+      axes: cfg.axes,
+      selection: null,
+      hoverId: null,
+      preview: null
+    });
+    const vp = this.page.viewport;
+    return svgTextOf({ ops, widthPx: vp.size.width, heightPx: vp.size.height });
   }
 
   /**
@@ -444,7 +469,26 @@ export class App implements ShellHost {
    * `min(新宽/旧宽, 新高/旧高)` 放大 scale、把原来的视口中心钉回新中心。
    * 退出时把 scale/origin 原样还回去——演示是会话态，不改文档里的 VIEW。
    */
+  get presentationActive(): boolean {
+    return this.presentation || this.externalPresentationActive;
+  }
+
+  /**
+   * 桌面端把「演示」交给独立窗口：编辑窗口不进入演示布局，只报告开/关。
+   * 普通浏览器不注册这个 handler，仍走下面的窗口内演示。
+   */
+  setExternalPresentationHandler(handler: ((on: boolean) => void) | null): void {
+    this.externalPresentationHandler = handler;
+  }
+
   setPresentation(on: boolean): void {
+    if (this.externalPresentationHandler !== null) {
+      if (on === this.externalPresentationActive) return;
+      this.externalPresentationActive = on;
+      this.externalPresentationHandler(on);
+      this.sync();
+      return;
+    }
     if (on === this.presentation) return;
     // 进/出演示会改掉整块网格：量画布尺寸前先把过渡关掉，否则 clientWidth/Height 量到的是过渡起点，
     // backing store 与 CSS 从此对不上（浏览器会把位图拉着填满——这就是「图片变形」）。
@@ -494,7 +538,13 @@ export class App implements ShellHost {
    * 没有演示期间的文档改动就直接退出；有就先问「保存 / 不保存 / 取消」。
    */
   requestExitPresentation(): void {
-    if (!this.presentation) return;
+    if (!this.presentation) {
+      if (this.externalPresentationActive) {
+        this.setPresentation(false);
+        this.notice('已退出演示模式');
+      }
+      return;
+    }
     // 可能还有一笔没抬起来的笔迹：先落成对象，免得它既没进检查点、也没进保存
     this.finishInk();
     const checkpoint = this.presentCheckpoint ?? this.history.depth;

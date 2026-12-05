@@ -93,6 +93,9 @@ function makeHost() {
     get presentation(): boolean {
       return state.presentation;
     },
+    get presentationActive(): boolean {
+      return state.presentation;
+    },
     divisions: 3,
     setDivisions: (n: number) => {
       log.divisions.push(n);

@@ -1,0 +1,93 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>几何画板 · 演示</title>
+<style>
+  * { box-sizing: border-box; }
+  html, body { margin: 0; width: 100%; height: 100%; overflow: hidden; background: #000; }
+  #frame {
+    display: block;
+    width: 100vw;
+    height: 100vh;
+    object-fit: contain;
+    background: #000;
+  }
+  #hint {
+    position: fixed;
+    right: 22px;
+    bottom: 18px;
+    padding: 6px 10px;
+    color: rgba(255, 255, 255, 0.55);
+    font: 12px/1.4 "Noto Sans CJK SC", "Segoe UI", sans-serif;
+    letter-spacing: 0.08em;
+    background: rgba(0, 0, 0, 0.35);
+    border-radius: 5px;
+    pointer-events: none;
+    transition: opacity 0.8s ease;
+  }
+  #hint.fade { opacity: 0; }
+</style>
+</head>
+<body>
+  <img id="frame" alt="" />
+  <div id="hint">演示中 · Esc 退出</div>
+  <script>
+    (() => {
+      const img = document.getElementById('frame');
+      const hint = document.getElementById('hint');
+      const channelName = new URLSearchParams(location.search).get('channel');
+      let lastUrl = null;
+      let channel = null;
+
+      function show(svg) {
+        if (typeof svg !== 'string' || svg === '') return;
+        const url = URL.createObjectURL(new Blob([svg], { type: 'image/svg+xml' }));
+        img.onload = () => {
+          if (lastUrl !== null) URL.revokeObjectURL(lastUrl);
+          lastUrl = url;
+        };
+        img.src = url;
+      }
+
+      function close() {
+        try {
+          if (window.desktop && typeof window.desktop.closePresentation === 'function') {
+            window.desktop.closePresentation();
+          } else {
+            window.close();
+          }
+        } catch {
+          /* 由主进程兜底 */
+        }
+      }
+
+      if (channelName === null || channelName === '') {
+        hint.textContent = '缺少演示通道';
+      } else {
+        channel = new BroadcastChannel(channelName);
+        channel.onmessage = (event) => {
+          const data = event.data;
+          if (data !== null && typeof data === 'object' && data.type === 'frame') {
+            show(data.svg);
+          }
+        };
+        channel.postMessage({ type: 'ready' });
+      }
+
+      window.addEventListener('keydown', (event) => {
+        if (event.key === 'Escape' || event.key === 'F5') {
+          event.preventDefault();
+          close();
+        }
+      });
+      window.addEventListener('beforeunload', () => {
+        if (channel !== null) channel.close();
+        if (lastUrl !== null) URL.revokeObjectURL(lastUrl);
+      });
+      window.setTimeout(() => hint.classList.add('fade'), 2600);
+    })();
+  </script>
+</body>
+</html>

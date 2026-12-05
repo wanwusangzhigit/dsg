@@ -23,10 +23,14 @@ export interface DesktopBridge {
   /** 原生菜单 → 页内动作（`new-document` / `open` / `save` / `undo` / `presentation` …） */
   onCommand?(cb: (command: string) => void): void;
   /**
-   * 告诉桌面主进程「进入 / 退出演示」。主进程据此把窗口搬到选定的显示器并全屏，
-   * 退出时还原尺寸——这是浏览器做不到、也不需要知道的多显示器能力。
+   * 告诉桌面主进程「进入 / 退出演示」。主进程会另开一个全屏演示窗口到选定的显示器，
+   * 编辑窗口留在原地继续编辑——这是浏览器做不到、也不需要知道的多显示器能力。
    */
   presentation?(on: boolean): void;
+  /** 主进程通知演示窗口已开/关，并给出画面同步用的 BroadcastChannel 名 */
+  onPresentationState?(cb: (state: { active: boolean; channel?: string }) => void): void;
+  /** 演示窗口内退出（Esc / F5）；主进程只允许关闭真正的演示窗口 */
+  closePresentation?(): void;
 }
 
 declare global {

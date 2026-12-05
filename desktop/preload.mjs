@@ -31,6 +31,17 @@ contextBridge.exposeInMainWorld('desktop', {
   onCommand: (cb) => {
     commandListeners.add(cb);
   },
-  /** 进入/退出演示时让主进程全屏并搬到「演示显示器」 */
-  presentation: (on) => ipcRenderer.send('desktop:presentation', { on })
+  /** 进入/退出演示：主进程另开一个全屏演示窗口，编辑窗口不动 */
+  presentation: (on) => ipcRenderer.send('desktop:presentation', { on }),
+  /** 演示窗口开/关状态 + 画面同步通道名 */
+  onPresentationState: (cb) => {
+    ipcRenderer.on('desktop:presentation-state', (_e, state) => {
+      try {
+        cb(state);
+      } catch {
+        /* 单个回调失败不该带崩窗口 */
+      }
+    });
+  },
+  closePresentation: () => ipcRenderer.send('desktop:presentation-close')
 });

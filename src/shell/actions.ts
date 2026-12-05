@@ -500,7 +500,7 @@ function applyMode(host: ShellHost, action: UiAction & { kind: 'mode' }): void {
   const page = host.page;
   switch (action.mode) {
     case 'presentation': {
-      const next = action.on === undefined ? true : action.on === 'toggle' ? !host.presentation : action.on;
+      const next = action.on === undefined ? true : action.on === 'toggle' ? !host.presentationActive : action.on;
       // 退出演示要先把「演示期间的改动」交代清楚：交给外壳弹三选一
       if (next) host.setPresentation(true);
       else host.requestExitPresentation();

@@ -99,6 +99,21 @@ cat demo.dsg | npx dsg-render - --width 1200 -o - > demo.svg
 
 完整选项见 `npx dsg-render --help`。
 
+## 桌面端与多显示器演示
+
+```bash
+npm run dev:desktop        # 开发模式启动 Electron
+npm run pack:desktop       # dist-desktop/（Linux x64）
+npm run pack:desktop:win   # dist-desktop-win/（Windows x64）
+```
+
+多显示器：
+
+1. `演示 → 演示显示器` 选择投影所在显示器（默认「自动（另一块屏）」）。
+2. 按 `F5` 或菜单「进入 / 退出演示」：**编辑窗口留在原显示器继续可编辑**，目标显示器另开一个全屏演示窗口。
+3. 演示窗口是当前画布的实时镜像：编辑、拖点、翻页、缩放都会同步过去；选择框、悬停、构造预览不会出现在投影上。
+4. 在演示窗口按 `Esc` / `F5` 只关闭演示窗口，编辑窗口不受影响。只有一块显示器时，演示窗口会暂时盖住编辑窗口。
+
 ## CI
 
 GitHub Actions 工作流见 [.github/workflows/ci.yml](.github/workflows/ci.yml)，在 `push` / `pull_request` 到 `master` 以及手动触发时运行：

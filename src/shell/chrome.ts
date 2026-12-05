@@ -596,7 +596,7 @@ export class Chrome {
         if (action.mode === 'snap') return host.page.docs.snapEnabled;
         if (action.mode === 'snapGrid') return host.page.docs.snapToGrid;
         if (action.mode === 'snapObject') return host.page.docs.snapToObject;
-        if (action.mode === 'presentation') return host.presentation;
+        if (action.mode === 'presentation') return host.presentationActive;
         return false;
       case 'object':
         return false;

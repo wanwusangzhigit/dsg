@@ -86,6 +86,62 @@ export function boot(): AppWindow {
     }
   });
 
+  /*
+   * 桌面端多显示器演示：编辑窗口不进入演示布局，主进程在目标显示器另开一个全屏窗口。
+   * 两个窗口同源，用 BroadcastChannel 传当前画布的干净 SVG；编辑、拖点、翻页都会实时反映到投影屏。
+   */
+  let presentationChannel: BroadcastChannel | null = null;
+  let presentationTimer: number | null = null;
+  let presentationLastSvg = '';
+  const stopPresentationSync = (): void => {
+    if (presentationTimer !== null) {
+      window.clearInterval(presentationTimer);
+      presentationTimer = null;
+    }
+    if (presentationChannel !== null) {
+      presentationChannel.close();
+      presentationChannel = null;
+    }
+    presentationLastSvg = '';
+  };
+  const pushPresentationFrame = (): void => {
+    if (presentationChannel === null) return;
+    try {
+      const svg = app.presentationSvg();
+      if (svg === presentationLastSvg) return;
+      presentationLastSvg = svg;
+      presentationChannel.postMessage({ type: 'frame', svg });
+    } catch {
+      /* 画布尚未就绪时下一拍再试 */
+    }
+  };
+  const startPresentationSync = (channelName: string): void => {
+    stopPresentationSync();
+    try {
+      presentationChannel = new BroadcastChannel(channelName);
+    } catch {
+      return;
+    }
+    presentationChannel.onmessage = (event: MessageEvent) => {
+      const data = event.data as { type?: unknown } | null;
+      if (data?.type === 'ready') pushPresentationFrame();
+    };
+    presentationTimer = window.setInterval(pushPresentationFrame, 250);
+    pushPresentationFrame();
+  };
+  if (desktop !== null && typeof desktop.presentation === 'function') {
+    app.setExternalPresentationHandler((on) => desktop.presentation?.(on));
+    desktop.onPresentationState?.((state) => {
+      if (state.active && typeof state.channel === 'string') {
+        startPresentationSync(state.channel);
+      } else {
+        stopPresentationSync();
+        app.setPresentation(false);
+      }
+    });
+    window.addEventListener('beforeunload', stopPresentationSync);
+  }
+
   // 题目浮层关闭（未生成）时回到欢迎页；欢迎页要等 mountWelcome 之后才有 handle
   let showWelcome: () => void = () => {};
   const problem = mountProblem(mustGet<HTMLElement>('problem'), {

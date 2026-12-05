@@ -112,6 +112,8 @@ async function visit(urlPath, from) {
 
 await rm(OUT, { recursive: true, force: true });
 await visit(ENTRY, 'entry');
+// 桌面端独立演示窗口：不在 index.html 的引用图里，需要单独收进 dist-web
+await visit('/web/present.html', 'entry');
 
 // 站点根也放一份入口页：Pages 的 `/` 只有存在 index.html 时才不是 404，
 // 而产物里的引用都是绝对路径（/src/...、/web/...），同一份 HTML 在根目录同样有效

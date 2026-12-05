@@ -64,6 +64,8 @@ export interface ShellHost {
   readonly prefs: UiPrefs;
   /** 演示模式是界面状态，不是文档内容（不进 `.gsb`，也不进偏好） */
   readonly presentation: boolean;
+  /** 本地演示或桌面端独立演示窗口，任一开启都为 true（菜单勾选 / F5 切换用） */
+  readonly presentationActive: boolean;
   /** n 等分工具的份数（会话设置）：工具表通过 `ToolDocs.divisions` 读它 */
   readonly divisions: number;
   /** 改 n 等分的份数。夹回 [2,20] 由实现负责，界面只提交用户填的数字 */

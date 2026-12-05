@@ -8,7 +8,7 @@
  */
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
-import { Menu, screen } from 'electron';
+import { BrowserWindow, Menu, screen } from 'electron';
 
 export async function runVerifySuite(win, paths) {
   const results = [];
@@ -42,9 +42,12 @@ export async function runVerifySuite(win, paths) {
     presentItems.map((i) => i.label ?? i.role).join('、')
   );
   const displayItems = presentItems.find((i) => i.label === '演示显示器')?.submenu?.items ?? [];
+  const physicalItems = displayItems.filter((i) => i.label !== '自动（另一块屏）');
   check(
-    `「演示显示器」列出当前 ${screen.getAllDisplays().length} 块显示器且至少选了一块`,
-    displayItems.length === screen.getAllDisplays().length && displayItems.some((i) => i.checked === true),
+    `「演示显示器」列出当前 ${screen.getAllDisplays().length} 块显示器、自动项与至少一个选中项`,
+    physicalItems.length === screen.getAllDisplays().length &&
+      displayItems.some((i) => i.label === '自动（另一块屏）') &&
+      displayItems.some((i) => i.checked === true),
     `${displayItems.length} 项`
   );
 
@@ -104,6 +107,79 @@ export async function runVerifySuite(win, paths) {
   /* PDF 按钮只在 desktop 下出现（#97：没有的平台不摆一个点了不动的按钮） */
   const pdfBtn = await js(`(async () => { __app.app.openDialog('exportPng'); return document.querySelector('#dialogs [data-act="export-pdf"]') !== null; })()`);
   check('导出图片对话框里出现「导出 PDF」按钮（浏览器里不出现）', pdfBtn === true, String(pdfBtn));
+
+  /* 多显示器演示：编辑窗口不搬家，另开一个 present.html 窗口并收到画布帧 */
+  const editorBounds = win.getBounds();
+  const presentation = await js(`(async () => {
+    const states = [];
+    window.desktop.onPresentationState((s) => states.push(s));
+    window.desktop.presentation(true);
+    for (let i = 0; i < 150 && !states.some((s) => s.active === true); i++) await new Promise((r) => setTimeout(r, 20));
+    return states;
+  })()`);
+  const active = presentation.find((s) => s.active === true);
+  const mirror = BrowserWindow.getAllWindows().find((w) => w.id !== win.id) ?? null;
+  const mirrorUrl = mirror?.webContents.getURL() ?? '';
+  check('演示走独立窗口：主窗口仍开着，另开了一个 present.html', mirror !== null && mirrorUrl.includes('/web/present.html'), mirrorUrl);
+  check(
+    '演示打开时编辑窗口保持原位置、没有全屏',
+    !win.isFullScreen() && JSON.stringify(win.getBounds()) === JSON.stringify(editorBounds),
+    `${JSON.stringify(win.getBounds())} vs ${JSON.stringify(editorBounds)}`
+  );
+  check('演示窗口拿到了 BroadcastChannel 同步通道', typeof active?.channel === 'string' && active.channel.startsWith('dsg-present-'), JSON.stringify(active));
+
+  let frameReady = false;
+  if (mirror !== null) {
+    for (let i = 0; i < 100; i++) {
+      const src = await mirror.webContents.executeJavaScript('document.getElementById("frame")?.src ?? ""', true);
+      if (typeof src === 'string' && src.startsWith('blob:')) {
+        frameReady = true;
+        break;
+      }
+      await wait(30);
+    }
+  }
+  check('演示窗口收到编辑窗口发来的实时画布帧', frameReady, mirrorUrl);
+
+  const firstSrc = mirror === null ? '' : await mirror.webContents.executeJavaScript('document.getElementById("frame")?.src ?? ""', true);
+  await js(`(() => {
+    __app.app.page.add({ type: 1, value: { x: 0.6, y: 0.4 } });
+    __app.app.refresh();
+    __app.app.render();
+    return true;
+  })()`);
+  let liveUpdated = false;
+  if (mirror !== null) {
+    for (let i = 0; i < 100; i++) {
+      const src = await mirror.webContents.executeJavaScript('document.getElementById("frame")?.src ?? ""', true);
+      if (typeof src === 'string' && src.startsWith('blob:') && src !== firstSrc) {
+        liveUpdated = true;
+        break;
+      }
+      await wait(40);
+    }
+  }
+  check('编辑窗口继续作图时，演示窗口实时跟着更新', liveUpdated, firstSrc);
+
+  const closed = await js(`(async () => {
+    const states = [];
+    window.desktop.onPresentationState((s) => states.push(s));
+    window.desktop.presentation(false);
+    for (let i = 0; i < 100 && !states.some((s) => s.active === false); i++) await new Promise((r) => setTimeout(r, 20));
+    return states;
+  })()`);
+  check('退出演示只关闭演示窗口', BrowserWindow.getAllWindows().length === 1 && closed.some((s) => s.active === false), JSON.stringify(closed));
+
+  await js('window.desktop.presentation(true); true');
+  let escMirror = null;
+  for (let i = 0; i < 100; i++) {
+    escMirror = BrowserWindow.getAllWindows().find((w) => w.id !== win.id) ?? null;
+    if (escMirror !== null) break;
+    await wait(30);
+  }
+  if (escMirror !== null) await escMirror.webContents.executeJavaScript('window.desktop.closePresentation(); true', true);
+  for (let i = 0; i < 100 && BrowserWindow.getAllWindows().length > 1; i++) await wait(30);
+  check('演示窗口里的 Esc / F5 只关闭自己，编辑窗口保留', BrowserWindow.getAllWindows().length === 1, String(BrowserWindow.getAllWindows().length));
 
   const errors = await js('window.__errors ?? []');
   check('这一整段没有一个未捕获错误', Array.isArray(errors) && errors.length === 0, JSON.stringify(errors));

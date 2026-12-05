@@ -10,7 +10,9 @@
  *  - **原生菜单栏**：文件 / 编辑 / 显示 / 演示 / 窗口 / 帮助。菜单项不重抄功能，
  *    统一 `desktop:command` 发回页面，走同一套 `UiAction`；页面里的工具菜单照旧保留。
  *  - **多窗口 / 多显示器**：`文件 → 新建窗口` 每份文档一个窗口；`演示 → 演示显示器`
- *    指定进演示时把窗口搬到哪块屏（只有一块屏就原地全屏），进出演示自动全屏/还原尺寸。
+ *    指定投影目标。进入演示时**编辑窗口留在原显示器**，另开一个全屏窗口到目标显示器，
+ *    两个窗口通过 BroadcastChannel 实时同步画布；退出时只关演示窗口。
+ *    只有一块屏时演示窗口会盖住编辑窗口，Esc/F5 关闭后继续编辑。
  *
  * `window.desktop` 由 preload 注入，只补浏览器做不了或做不好的三件事（2.17）：
  * 原生保存对话框写盘、userData 下的 `prefs.json`、`printToPDF`，以及上面的菜单/演示通道。
@@ -35,11 +37,12 @@ const PRELOAD = fileURLToPath(new URL('./preload.mjs', import.meta.url));
 /** 所有窗口（多窗口）；第一个同时是验证脚本与命令回退的落点 */
 const wins = new Set();
 let firstWindow = null;
-/** 演示时把窗口搬去哪块屏；null = 「不是当前窗口所在的那块」（投影仪场景的默认值） */
+/** 演示窗口放在哪块屏；null = 「不是当前窗口所在的那块」（投影仪场景的默认值） */
 let presentationDisplayId = null;
-/** 进入演示前的窗口尺寸，退出时还原 */
-const savedBounds = new Map();
 let appUrl = null;
+let presentUrl = null;
+/** 编辑窗口 id → 它打开的独立演示窗口 */
+const mirrors = new Map();
 
 const prefsPath = () => join(app.getPath('userData'), 'prefs.json');
 /** 桌面自己的状态（窗口尺寸、上次选的演示显示器）；和页面偏好分开放，互不干扰 */
@@ -114,21 +117,90 @@ ipcMain.on('desktop:savePrefs', (_e, raw) => {
   }
 });
 
-/** 页面进入/退出演示 → 全屏并使用选定的显示器；退出时还原尺寸 */
-ipcMain.on('desktop:presentation', (e, { on } = {}) => {
-  const win = BrowserWindow.fromWebContents(e.sender);
-  if (win === null || VERIFY) return;
-  if (on === true) {
-    if (!win.isFullScreen()) {
-      savedBounds.set(win.id, win.getBounds());
-      win.setBounds(presentationDisplay(win).workArea);
+/**
+ * 另开一个演示窗口到目标显示器。编辑窗口不动，仍然可编辑；
+ * 两边用 BroadcastChannel 同步当前画布的干净 SVG。
+ */
+async function openMirror(editor) {
+  if (editor === null || editor.isDestroyed()) return;
+  const existing = mirrors.get(editor.id);
+  if (existing !== undefined) {
+    if (!existing.win.isDestroyed()) {
+      existing.win.show();
+      existing.win.focus();
+      editor.webContents.send('desktop:presentation-state', { active: true, channel: existing.channel });
     }
-    win.setFullScreen(true);
-  } else {
-    win.setFullScreen(false);
-    const before = savedBounds.get(win.id);
-    if (before !== undefined) win.setBounds(before);
-    savedBounds.delete(win.id);
+    return;
+  }
+
+  const display = presentationDisplay(editor);
+  const channel = `dsg-present-${editor.id}-${Date.now().toString(36)}`;
+  const area = display.workArea;
+  const mirror = new BrowserWindow({
+    x: area.x,
+    y: area.y,
+    width: area.width,
+    height: area.height,
+    frame: false,
+    show: false,
+    skipTaskbar: true,
+    backgroundColor: '#000000',
+    webPreferences: {
+      preload: PRELOAD,
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false
+    }
+  });
+  mirror.setMenu(null);
+  mirrors.set(editor.id, { win: mirror, channel });
+
+  mirror.on('closed', () => {
+    mirrors.delete(editor.id);
+    if (!editor.isDestroyed()) {
+      editor.webContents.send('desktop:presentation-state', { active: false });
+    }
+  });
+
+  try {
+    await mirror.loadURL(`${presentUrl}?channel=${encodeURIComponent(channel)}`);
+  } catch {
+    if (!mirror.isDestroyed()) mirror.close();
+    return;
+  }
+  if (mirror.isDestroyed()) return;
+  mirror.setBounds(area);
+  if (!VERIFY) {
+    mirror.setFullScreen(true);
+    mirror.show();
+  }
+  editor.webContents.send('desktop:presentation-state', { active: true, channel });
+}
+
+function closeMirror(editor) {
+  if (editor === null || editor.isDestroyed()) return;
+  const one = mirrors.get(editor.id);
+  mirrors.delete(editor.id);
+  if (one !== undefined && !one.win.isDestroyed()) one.win.close();
+  editor.webContents.send('desktop:presentation-state', { active: false });
+}
+
+ipcMain.on('desktop:presentation', (e, { on } = {}) => {
+  const editor = BrowserWindow.fromWebContents(e.sender);
+  if (editor === null) return;
+  if (on === true) void openMirror(editor);
+  else closeMirror(editor);
+});
+
+// 演示窗口里的 Esc/F5：只允许关闭真正的演示窗口，避免页面误关编辑窗口
+ipcMain.on('desktop:presentation-close', (e) => {
+  const sender = BrowserWindow.fromWebContents(e.sender);
+  if (sender === null) return;
+  for (const { win } of mirrors.values()) {
+    if (win === sender) {
+      sender.close();
+      return;
+    }
   }
 });
 
@@ -163,7 +235,6 @@ ipcMain.handle('desktop:printToPdf', async (e) => {
  */
 function buildMenu() {
   const displays = screen.getAllDisplays();
-  const primary = screen.getPrimaryDisplay();
   const template = [
     ...(process.platform === 'darwin'
       ? [{ label: app.name, submenu: [{ role: 'about' }, { type: 'separator' }, { role: 'quit' }] }]
@@ -210,17 +281,30 @@ function buildMenu() {
         { label: '进入 / 退出演示', accelerator: 'F5', click: () => sendCommand('presentation') },
         {
           label: '演示显示器',
-          submenu: displays.map((d, i) => ({
-            label: `显示器 ${i + 1} · ${d.bounds.width}×${d.bounds.height}`,
-            type: 'radio',
-            checked: presentationDisplayId === null ? d.id === primary.id : d.id === presentationDisplayId,
-            click: () => {
-              presentationDisplayId = d.id;
-              desktopState.presentationDisplayId = d.id;
-              saveDesktopState();
-              buildMenu();
-            }
-          }))
+          submenu: [
+            {
+              label: '自动（另一块屏）',
+              type: 'radio',
+              checked: presentationDisplayId === null,
+              click: () => {
+                presentationDisplayId = null;
+                delete desktopState.presentationDisplayId;
+                saveDesktopState();
+                buildMenu();
+              }
+            },
+            ...displays.map((d, i) => ({
+              label: `显示器 ${i + 1} · ${d.bounds.width}×${d.bounds.height}`,
+              type: 'radio',
+              checked: presentationDisplayId === d.id,
+              click: () => {
+                presentationDisplayId = d.id;
+                desktopState.presentationDisplayId = d.id;
+                saveDesktopState();
+                buildMenu();
+              }
+            }))
+          ]
         }
       ]
     },
@@ -284,7 +368,11 @@ async function createWindow() {
   win.on('resized', remember);
   win.on('closed', () => {
     wins.delete(win);
-    savedBounds.delete(win.id);
+    const mirror = mirrors.get(win.id);
+    if (mirror !== undefined) {
+      mirrors.delete(win.id);
+      if (!mirror.win.isDestroyed()) mirror.win.close();
+    }
     if (firstWindow === win) firstWindow = null;
   });
   await win.loadURL(appUrl);
@@ -295,6 +383,7 @@ async function main() {
   await app.whenReady();
   const server = await startServer(0, '127.0.0.1');
   appUrl = `http://127.0.0.1:${server.address().port}/web/index.html`;
+  presentUrl = `http://127.0.0.1:${server.address().port}/web/present.html`;
 
   desktopState = loadDesktopState();
   presentationDisplayId = typeof desktopState.presentationDisplayId === 'number' ? desktopState.presentationDisplayId : null;
