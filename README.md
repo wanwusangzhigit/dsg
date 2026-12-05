@@ -99,6 +99,17 @@ cat demo.dsg | npx dsg-render - --width 1200 -o - > demo.svg
 
 完整选项见 `npx dsg-render --help`。
 
+## CI
+
+GitHub Actions 工作流见 [.github/workflows/ci.yml](.github/workflows/ci.yml)，在 `push` / `pull_request` 到 `master` 以及手动触发时运行：
+
+| Job | 内容 | 产物 |
+| --- | --- | --- |
+| `web` | 类型检查、单元测试、`build:web` | `dsg-web-dist.tar.gz`（`dist-web/` 静态站点） |
+| `desktop` | Electron 打包、Xvfb 冒烟验证 | `dsg-desktop-linux-x64.tar.gz` + SHA256 |
+
+桌面端目前产出 **Linux x64** 可执行目录（`pack.mjs` 直接复用 Electron 的 Linux 发行版）；Windows / macOS 打包尚未实现。所有产物保留 14 天，可在 Actions 运行详情页下载。
+
 ## 部署到静态托管
 
 先构建静态站点：

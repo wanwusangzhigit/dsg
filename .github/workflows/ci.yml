@@ -1,0 +1,154 @@
+name: CI
+
+# 只在代码 / 构建脚本变化时跑；纯文档改动不占用桌面打包机时
+on:
+  push:
+    branches: [master]
+    paths:
+      - 'src/**'
+      - 'web/**'
+      - 'desktop/**'
+      - 'tools/**'
+      - 'test/**'
+      - 'bin/**'
+      - 'examples/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'tsconfig*.json'
+      - 'vitest.config.ts'
+      - '.github/workflows/ci.yml'
+  pull_request:
+    branches: [master]
+    paths:
+      - 'src/**'
+      - 'web/**'
+      - 'desktop/**'
+      - 'tools/**'
+      - 'test/**'
+      - 'bin/**'
+      - 'examples/**'
+      - 'package.json'
+      - 'package-lock.json'
+      - 'tsconfig*.json'
+      - 'vitest.config.ts'
+      - '.github/workflows/ci.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  NODE_VERSION: '22'
+
+jobs:
+  web:
+    name: Web · 类型检查 / 测试 / 静态构建
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            desktop/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck (package)
+        run: npm run typecheck
+
+      - name: Typecheck (web shell)
+        run: npm run typecheck:web
+
+      - name: Unit tests
+        run: npm run test:quick
+
+      - name: Build web static site
+        run: npm run build:web
+
+      - name: Package web artifact
+        run: tar -czf dsg-web-dist.tar.gz -C dist-web .
+
+      - name: Upload web artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dsg-web-dist
+          path: dsg-web-dist.tar.gz
+          if-no-files-found: error
+          retention-days: 14
+
+  desktop:
+    name: Desktop · Linux x64 打包 / 冒烟验证
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: |
+            package-lock.json
+            desktop/package-lock.json
+
+      - name: Install root dependencies
+        run: npm ci
+
+      - name: Install desktop dependencies
+        run: npm ci --prefix desktop
+
+      # electron@45 的包自身没有 postinstall 钩子，只暴露 install.js；
+      # npm ci 不会自动下载二进制，这里显式补一步（已存在时 install.js 会直接复用）。
+      - name: Ensure Electron binary
+        run: |
+          if [ ! -x desktop/node_modules/electron/dist/electron ]; then
+            node desktop/node_modules/electron/install.js
+          fi
+
+      # Electron 在无显示器的 runner 上需要 Xvfb 与常见 Chromium 运行库。
+      # ubuntu-latest 目前是 24.04，包名带 t64 后缀。
+      - name: Install Electron runtime libraries
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            xvfb libnss3 libgbm1 libxss1 libxcomposite1 libxdamage1
+          # ubuntu-24.04 使用 t64 包名；如果 runner 还是 22.04，则退回旧包名
+          sudo apt-get install -y --no-install-recommends \
+            libgtk-3-0t64 libasound2t64 libatk1.0-0t64 libatk-bridge2.0-0t64 libatspi2.0-0t64 || \
+          sudo apt-get install -y --no-install-recommends \
+            libgtk-3-0 libasound2 libatk1.0-0 libatk-bridge2.0-0 libatspi2.0-0
+
+      - name: Pack desktop app
+        run: npm run pack:desktop
+
+      - name: Smoke test desktop app (Xvfb)
+        run: xvfb-run -a env DSG_VERIFY=1 ./dist-desktop/dsg-sketchpad --no-sandbox
+
+      - name: Package desktop artifact
+        run: |
+          tar -czf dsg-desktop-linux-x64.tar.gz -C dist-desktop .
+          sha256sum dsg-desktop-linux-x64.tar.gz > dsg-desktop-linux-x64.tar.gz.sha256
+
+      - name: Upload desktop artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dsg-desktop-linux-x64
+          path: |
+            dsg-desktop-linux-x64.tar.gz
+            dsg-desktop-linux-x64.tar.gz.sha256
+          if-no-files-found: error
+          retention-days: 14
