@@ -2,8 +2,10 @@
 node_modules/
 desktop/node_modules/
 
-# 打包产物（pack:desktop 生成的 Electron 可执行文件，225 MB，超过 GitHub 单文件 100 MB 上限）
+# 打包产物（pack:desktop / pack:desktop:win 生成的 Electron 可执行目录）
 dist-desktop/
+dist-desktop-win/
+dsg-desktop-win-x64.zip
 
 # Web 静态构建产物（npm run build:web 生成）
 dist-web/

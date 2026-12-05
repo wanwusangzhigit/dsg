@@ -152,3 +152,55 @@ jobs:
             dsg-desktop-linux-x64.tar.gz.sha256
           if-no-files-found: error
           retention-days: 14
+
+  desktop-win:
+    name: Desktop · Windows x64 交叉打包
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: npm
+          cache-dependency-path: desktop/package-lock.json
+
+      # 只装桌面子包：pack-win.mjs 需要 electron 的版本号、checksums 和 @electron/get。
+      # 不需要当前平台的 Electron 二进制，Windows 的 zip 由脚本自己下载。
+      - name: Install desktop dependencies
+        run: npm ci --prefix desktop
+
+      - name: Pack Windows x64 app
+        run: npm run pack:desktop:win
+
+      - name: Verify packaged layout
+        run: |
+          test -f dist-desktop-win/dsg-sketchpad.exe
+          test -f dist-desktop-win/resources/app/desktop/main.mjs
+          test -f dist-desktop-win/resources/app/web/index.html
+          test -f dist-desktop-win/resources/app/tools/devserver.mjs
+
+      - name: Package Windows artifact
+        run: |
+          python3 - <<'PY'
+          import pathlib, zipfile
+          root = pathlib.Path('dist-desktop-win')
+          with zipfile.ZipFile('dsg-desktop-win-x64.zip', 'w', zipfile.ZIP_DEFLATED, compresslevel=6) as z:
+              for f in sorted(root.rglob('*')):
+                  if f.is_file():
+                      z.write(f, f.relative_to(root))
+          PY
+          sha256sum dsg-desktop-win-x64.zip > dsg-desktop-win-x64.zip.sha256
+
+      - name: Upload Windows artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: dsg-desktop-win-x64
+          path: |
+            dsg-desktop-win-x64.zip
+            dsg-desktop-win-x64.zip.sha256
+          if-no-files-found: error
+          retention-days: 14

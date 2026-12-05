@@ -106,9 +106,17 @@ GitHub Actions 工作流见 [.github/workflows/ci.yml](.github/workflows/ci.yml)
 | Job | 内容 | 产物 |
 | --- | --- | --- |
 | `web` | 类型检查、单元测试、`build:web` | `dsg-web-dist.tar.gz`（`dist-web/` 静态站点） |
-| `desktop` | Electron 打包、Xvfb 冒烟验证 | `dsg-desktop-linux-x64.tar.gz` + SHA256 |
+| `desktop` | Linux Electron 打包、Xvfb 冒烟验证 | `dsg-desktop-linux-x64.tar.gz` + SHA256 |
+| `desktop-win` | 交叉下载 Windows Electron、打包 | `dsg-desktop-win-x64.zip` + SHA256 |
 
-桌面端目前产出 **Linux x64** 可执行目录（`pack.mjs` 直接复用 Electron 的 Linux 发行版）；Windows / macOS 打包尚未实现。所有产物保留 14 天，可在 Actions 运行详情页下载。
+本地也可以直接产出：
+
+```bash
+npm run pack:desktop       # dist-desktop/（Linux x64）
+npm run pack:desktop:win   # dist-desktop-win/（Windows x64）
+```
+
+Linux 包用 `pack.mjs` 复用本机 Electron 发行版；Windows 包用 `pack-win.mjs` 通过 `@electron/get` 下载 `electron-v*-win32-x64.zip` 后套壳，不需要 Wine。macOS 打包尚未实现。所有 CI 产物保留 14 天，可在 Actions 运行详情页下载；Windows 包目前未做代码签名，首次运行可能触发 SmartScreen 提示。
 
 ## 部署到静态托管
 

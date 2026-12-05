@@ -44,7 +44,8 @@
     "dev:desktop": "npm --prefix desktop start",
     "verify:web": "node tools/devserver.mjs & S=$!; sleep 1; node tools/shot.mjs; RC=$?; kill $S; exit $RC",
     "verify:desktop": "npm --prefix desktop run verify",
-    "pack:desktop": "npm --prefix desktop run pack"
+    "pack:desktop": "npm --prefix desktop run pack",
+    "pack:desktop:win": "node desktop/pack-win.mjs"
   },
   "devDependencies": {
     "typescript": "^5.9.3",
