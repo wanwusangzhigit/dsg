@@ -9,7 +9,7 @@ import { toolOrThrow } from '../../src/interaction/tools';
 import type { ToolIntent } from '../../src/interaction/intents';
 
 /**
- * 状态机用例（agents.md 5）。全部跑在真实 `Scene` 上、零 DOM：
+ * 状态机用例（内部规范 5）。全部跑在真实 `Scene` 上、零 DOM：
  * 这正是把 DOM 事件折成中立结构（`events.ts`）换来的东西——5 章的交互规则可以在 Node 里逐条钉死。
  *
  * 坐标一律写成世界坐标 `W(x, y)`，点位尽量取整数：这些用例要钉的是「构造出了什么」，
@@ -120,6 +120,74 @@ describe('点工具：behavior freePoint 的两形态（2.1）', () => {
     h.unlock(S);
     h.tap(W(3, 0));
     expect(h.scene.node(h.lastConstructed())!.params.type).toBe(ObjType.POINT_ON_PATH);
+  });
+});
+
+/* ------------------------------------------------------- 交叉处（点工具） */
+
+describe('点工具在两条线段的交叉处：作出交点，而不是一条线上的点', () => {
+  /** 横竖两条线段在原点相交；四个端点是已有的自由点 */
+  function crossingSetup(): { h: Harness; s1: number; s2: number } {
+    const h = new Harness(toolOrThrow('point'));
+    h.snap = NO_SNAP;
+    const A = addFree(h, -2, 0);
+    const B = addFree(h, 2, 0);
+    const C = addFree(h, 0, -2);
+    const D = addFree(h, 0, 2);
+    return { h, s1: addSeg(h, A, B), s2: addSeg(h, C, D) };
+  }
+
+  it('悬停预览画的是交点，状态栏说的是「交点」', () => {
+    const { h } = crossingSetup();
+    const hover = h.moveTo(W(0, 0));
+    expect(hover.preview).toHaveLength(1);
+    const g = hover.preview[0]!;
+    expect(g.kind).toBe('point');
+    if (g.kind !== 'point') throw new Error('预览不是点');
+    expectNear(g.p.x, 0);
+    expectNear(g.p.y, 0);
+    expect(hover.status).toContain('交点');
+  });
+
+  it('一击构造 INTERSECTION，父对象是两条线段，位置就是交叉点', () => {
+    const { h, s1, s2 } = crossingSetup();
+    const r = h.tap(W(0, 0));
+    const made = constructOf(r);
+    expect(made).toHaveLength(1);
+    expect(made[0]!.type).toBe(ObjType.INTERSECTION);
+    expect([...made[0]!.parents].sort()).toEqual([s1, s2].sort());
+
+    const id = h.lastConstructed();
+    const node = h.scene.node(id)!;
+    expect(node.params.type).toBe(ObjType.INTERSECTION);
+    expect([...node.parents].sort()).toEqual([s1, s2].sort());
+    expectNear(h.pointOf(id).x, 0);
+    expectNear(h.pointOf(id).y, 0);
+    // 这一次点击没有顺手造出「对象上的点」——那正是要避免的结果
+    const onPath = h.scene
+      .idsInDepOrder()
+      .filter((i) => h.scene.node(i)!.params.type === ObjType.POINT_ON_PATH);
+    expect(onPath).toEqual([]);
+  });
+
+  it('不在交叉处的线上点击仍是 POINT_ON_PATH（新行为只接管交叉处）', () => {
+    const { h, s1 } = crossingSetup();
+    h.tap(W(1, 0));
+    const node = h.scene.node(h.lastConstructed())!;
+    expect(node.params.type).toBe(ObjType.POINT_ON_PATH);
+    expect(node.parents).toEqual([s1]);
+  });
+
+  it('交叉处已经有点时不再叠一个交点（点优先于曲线）', () => {
+    const { h } = crossingSetup();
+    addFree(h, 0, 0);
+    h.tap(W(0, 0));
+    // 没有多出 INTERSECTION；这一击退回到点工具原有的「点在已有点上」行为（自由点）
+    const intersections = h.scene
+      .idsInDepOrder()
+      .filter((i) => h.scene.node(i)!.params.type === ObjType.INTERSECTION);
+    expect(intersections).toEqual([]);
+    expect(h.scene.node(h.lastConstructed())!.params.type).toBe(ObjType.FREE_POINT);
   });
 });
 
@@ -338,6 +406,32 @@ describe('slots 通路：凑齐即构造（5 的参数槽位机制）', () => {
     h.tap(W(0, -5));
     h.tap(W(3.669873, -2.5));
     expect(branchOf(h.lastConstructed())).toBe(branchOf(lowerId));
+  });
+
+  it('交点工具在交叉处一击成点：一次点击装满两个曲线槽（不必点两次）', () => {
+    const h = new Harness(toolOrThrow('point'));
+    h.snap = NO_SNAP;
+    const A = addFree(h, -2, 0);
+    const B = addFree(h, 2, 0);
+    const C = addFree(h, 0, -2);
+    const D = addFree(h, 0, 2);
+    const s1 = addSeg(h, A, B);
+    const s2 = addSeg(h, C, D);
+
+    h.useTool(toolOrThrow('intersection'));
+    const hover = h.moveTo(W(0, 0));
+    expect(hover.status).toContain('交点');
+    expect(hover.preview).toHaveLength(1);
+
+    const made = constructOf(h.tap(W(0, 0)));
+    expect(made).toHaveLength(1);
+    expect(made[0]!.type).toBe(ObjType.INTERSECTION);
+    const id = h.lastConstructed();
+    expect([...h.scene.node(id)!.parents].sort()).toEqual([s1, s2].sort());
+    expectNear(h.pointOf(id).x, 0);
+    expectNear(h.pointOf(id).y, 0);
+    // 一击提交后槽位清空，下一击从零开始（onFull:'restart'）
+    expect(h.machine.slotIds).toEqual([]);
   });
 
   it('两圆相离时 paramsFactory 给 null：不构造，状态栏说明参数凑不出对象', () => {

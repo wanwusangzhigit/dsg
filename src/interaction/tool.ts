@@ -1,5 +1,5 @@
 /**
- * 工具描述符与状态机的输入输出（agents.md 5）。
+ * 工具描述符与状态机的输入输出（内部规范 5）。
  *
  * 5 给的 `Tool` 接口把 `onPointerDown` / `getPreview` / `expectedParams` 都放在每个工具上，
  * 而同一章的「参数槽位机制」又要求「通用状态机自动累积满足签名的参数，凑齐即构造」——两者是矛盾的：
@@ -16,8 +16,10 @@ import type { Params } from '../core/objects/params';
 import type { ObjType } from '../core/objects/types';
 import type { Scene } from '../core/objects/scene';
 import type { Slot } from './slots';
+import type { Crossing } from './crossing';
 import type { CursorKind } from './events';
 import type { ToolIntent } from './intents';
+import type { ConstructionParent } from './intents';
 import type { HitTarget, Hit, ScreenRect } from '../render/hit';
 import type { SnapOptions } from '../render/snap';
 import type { BoxBand } from '../render/display';
@@ -32,6 +34,8 @@ export interface ToolDocs {
   readonly angleUnit: AngleUnit;
   /** `DOCS.decimals`：新度量的默认小数位 */
   readonly decimals: number;
+  /** n 等分工具的份数（默认 3）；工具本身无状态，从外壳的会话设置读 */
+  readonly divisions?: number;
 }
 
 /** 每次事件都重新给，因为视口、选择集与场景都可能在别处变过 */
@@ -103,9 +107,21 @@ export interface ToolInput {
   readonly hoverGeometry: Geometry | null;
   /** 悬停命中能否装进当前要填的槽（4.3 的「可构造目标高亮」与此是同一个判据） */
   readonly hoverAcceptable: boolean;
+  /** 指针正压着两条曲线的交叉处；null = 不在交叉处（`crossing.ts` 是唯一判据） */
+  readonly crossing: Crossing | null;
   /** 下一个待填的槽；签名装满时为 null（此时 `pending` 不成立，预览只看已装槽） */
   readonly nextSlot: Slot | null;
   readonly docs: ToolDocs;
+}
+
+/**
+ * 一次构造要落进文档的一个对象。`parents` 的顺序就是签名顺序：
+ * 多对象工具（n 等分）让所有对象共享同一批父项，隐式点由应用层按引用去重（`apply.ts`）。
+ */
+export interface ConstructSpec {
+  readonly type: ObjType;
+  readonly parents: readonly ConstructionParent[];
+  readonly params: Params;
 }
 
 /**
@@ -144,10 +160,27 @@ export interface Tool {
    */
   readonly onFull: 'restart' | 'stop';
   /**
+   * 一次构造要生成**多个**对象时用它：返回 null = 不能提交；不写则按 `target` + `paramsFactory` 造一个。
+   * 只是「一槽 → 多对象」的出口，不改变状态机的攒槽规则（`arity` 仍然决定何时凑齐）。
+   */
+  readonly emit?: (input: ToolInput, parents: readonly ConstructionParent[]) => readonly ConstructSpec[] | null;
+  /**
+   * true = 选中这个工具时先问份数（默认 3）。目前只有两个 n 等分工具用它，
+   * 份数从 `ToolDocs.divisions` 进来，工具本身不存状态。
+   */
+  readonly divisions?: true;
+  /**
    * `behavior:'freePoint'` 专用：指针落在合法路径宿主上时改构造这个类型（点工具的「在对象上作点」形态，
    * 2.1）。其余工具为 undefined——它不是可选装饰，而是同一个鼠标动作对应两个 ObjType 的唯一出口。
    */
   readonly onPathTarget?: ObjType;
+  /**
+   * true = 这一次点击若压在两条曲线的交叉处，就按「交点」处理：
+   * - `freePoint`（点工具）：造 `INTERSECTION`（走 `emit`），而不是其中一条线上的点；
+   * - `slots`（交点工具）：一次点击同时装满两个曲线槽，不必再点第二下。
+   * 判据与预览都来自 `crossing.ts`；不开这个位的工具完全不受影响。
+   */
+  readonly crossing?: true;
 }
 
 /**
@@ -204,4 +237,6 @@ export interface HoverInfo {
   /** 吸附之后的世界点（作图落点用它，不是原始指针位置） */
   readonly world: Vec2;
   readonly snapMark: Vec2 | null;
+  /** 指针下的交叉处；只有开了 `Tool.crossing` 的工具才算，其余恒为 null */
+  readonly crossing: Crossing | null;
 }

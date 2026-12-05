@@ -6,7 +6,7 @@ import { applyBinOp, applyFunc, applyUnOp, constValue, funcArityOk } from './fun
 import { FuncId, RpnOp, type ExprToken } from './rpn';
 
 /**
- * RPN 栈机（agents.md 8.7 的「求值时用栈机，操作数为 f64」）。
+ * RPN 栈机（内部规范 8.7 的「求值时用栈机，操作数为 f64」）。
  *
  * 这一层刻意不认识 Geometry / ObjType：引用解析交给回调，由 objects 层负责
  * 「按 id 找父对象、校验类别、把角度从内核弧度换算到本表达式的口径」。

@@ -1,5 +1,5 @@
 /**
- * 平台中立的事件结构（agents.md 5 的 `Tool` 接口所缺的那一块）。
+ * 平台中立的事件结构（内部规范 5 的 `Tool` 接口所缺的那一块）。
  *
  * 规范写的是 `onPointerDown(ctx, ev: PointerEvent)`，但 DOM 的 `PointerEvent` 不能进交互层：
  * 3.1 要求状态机可单测，而带 DOM 类型的模块只能跑在浏览器里（主 tsconfig 的 `lib` 也根本没有 DOM）。

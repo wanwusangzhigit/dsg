@@ -3,7 +3,7 @@ import { isZero } from './tolerance';
 import { err, ok, type Result } from '../result';
 
 /**
- * 2×3 仿射矩阵（agents.md 3.4「向量/矩阵」、8.4 TRANSFORM_IMAGE 的 `matrix f64[6]`）。
+ * 2×3 仿射矩阵（内部规范 3.4「向量/矩阵」、8.4 TRANSFORM_IMAGE 的 `matrix f64[6]`）。
  * 行主序：`e = [a, b, c, d, e, f]` 对应
  *   ┌ a b c ┐   x' = a·x + b·y + c
  *   └ d e f ┘   y' = d·x + e·y + f

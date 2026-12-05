@@ -8,7 +8,7 @@ import { expectOk } from '../core/helpers';
 import { freePointParams, noParams } from './helpers';
 
 /**
- * `applyIntent` 的用例（agents.md 3.1 的分界线，也是 M5 撤销栈要包住的那一处）。
+ * `applyIntent` 的用例（内部规范 3.1 的分界线，也是 M5 撤销栈要包住的那一处）。
  *
  * 这里不经过状态机：intent 是状态机的**输出**，本层只负责「把它落到 `Scene` 上，或者拒掉」。
  * 单独测它是因为隐式自由点（4.3 的空处落点，裁决 #73）把「一次点击 = 多个对象」变成了常态，
@@ -164,6 +164,16 @@ describe('applyIntents', () => {
       construct(ObjType.SEGMENT, [{ x: 1, y: 2 }, { x: 4, y: 2 }])
     ]);
     expect(mustIds(r)).toEqual([1, 2, 3, 4, 5]);
+  });
+
+  it('同一批共享隐式父点：n 等分不会为每个对象各造一份重复的点', () => {
+    const s = new Scene();
+    const a = { x: 0, y: 0 };
+    const b = { x: 4, y: 0 };
+    const r = applyIntents(s, [construct(ObjType.SEGMENT, [a, b]), construct(ObjType.SEGMENT, [a, b])]);
+    expect(mustIds(r)).toEqual([1, 2, 3, 4]);
+    expect(s.parentsOf(3)).toEqual([1, 2]);
+    expect(s.parentsOf(4)).toEqual([1, 2]);
   });
 
   it('中途失败就停下并报第一个错误；已经落进文档的部分留给 M5 的命令层整批回滚', () => {

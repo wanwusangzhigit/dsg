@@ -11,7 +11,7 @@ import type { Result } from '../../src/core/result';
 import { expectErr, expectNear, expectOk, measure, measurePair, P, point, whyOf } from './helpers';
 
 /**
- * CALCULATION 与 PARAMETER 的求值器（agents.md 2.5「计算器」/「参数」，M2-C）。
+ * CALCULATION 与 PARAMETER 的求值器（内部规范 2.5「计算器」/「参数」，M2-C）。
  * 表达式层自身的规则在 expression.test.ts，这里只测「对象图 ↔ 表达式」的接缝：
  * 引用解析、角度口径换算、payload 校验、文本格式化。
  */

@@ -3,7 +3,7 @@ import { fromAngle, len, sub, unit } from './vec2';
 import { isZero } from './tolerance';
 
 /**
- * 轨迹曲线生成（agents.md 2.7 / 7.3）。
+ * 轨迹曲线生成（内部规范 2.7 / 7.3）。
  *
  * 被追踪对象是**点**时，轨迹就是它被驱动参数扫出来的位置序列。
  * 是**圆**时，「圆的轨迹」在几何上是这一族圆的**并集边界**：

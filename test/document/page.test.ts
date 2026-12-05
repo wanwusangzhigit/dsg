@@ -524,7 +524,7 @@ describe('Page：页面级设置（属性面板与「显示」菜单的那几条
     page.setSnapFlags({ enabled: false, toGrid: false, toObject: false });
     page.setSnapFlags({ toGrid: true });
     expect(page.snapOptions().toGrid).toBe(true);
-    // 「只吸格点」是 agents.md 2.9 要的一档：对象吸附位不该被顺带打开
+    // 「只吸格点」是 内部规范 2.9 要的一档：对象吸附位不该被顺带打开
     expect(page.snapOptions().toObject).toBe(false);
     // 单独开子位却把总开关留在关上的话，用户看到的是「勾了没反应」，所以这里替他把闸开（#89）
     expect(page.snapOptions().enabled).toBe(true);

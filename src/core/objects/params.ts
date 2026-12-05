@@ -5,7 +5,7 @@ import type { AngleUnit } from '../geometry/measure';
 import { err, ok, type Result } from '../result';
 
 /**
- * 构造定义中的「类型私有数据」，与 agents.md 8.4 各 type 的 payload 一一对应。
+ * 构造定义中的「类型私有数据」，与 内部规范 8.4 各 type 的 payload 一一对应。
  * 这些字段是对象身份的一部分（序列化、撤销快照按此比较）；
  * 求值结果 Geometry 由 parents + params 纯函数决定。
  *
@@ -32,6 +32,46 @@ export interface IntersectionParams {
  * （三点定义的角只有一条内角平分线，保持 M1 以来的行为）。旧文件缺这一字节按 0 读。
  */
 export interface AngleBisectorParams {
+  branch: number;
+}
+
+/**
+ * 作一个角等于已知角的分支：同一个已知角相对目标射线有两侧，`0` 与 `1` 各取一侧。
+ * 与 `INTERSECTION` 的 branch 同一口径——多解时把「选了哪一个」记进对象身份，重算时不会左右跳。
+ */
+export interface EqualAngleParams {
+  branch: number;
+}
+
+/**
+ * 过圆外一点作切线：同一个外点有两条切线，`branch` 0 / 1 分别取 OP 绕 +α / −α 转向的那一条。
+ * 与 INTERSECTION 的 branch 同一口径——多解时把「选了哪一个」写进对象身份，拖动时不会左右跳。
+ */
+export interface TangentParams {
+  branch: number;
+}
+
+/**
+ * 两圆的公切线：外公切线（同侧相切）占 branch 0/1，内公切线（交叉相切）占 2/3。
+ * 某一类不存在（如两圆相交时没有内公切线）时，这一类的两个 branch 求值即退化，不向前挪位。
+ */
+export interface CommonTangentParams {
+  branch: number;
+}
+
+/**
+ * n 等分：`n` 是份数（≥ 2），`k` 是第几份（1..n-1）。
+ * 份数与序号都写进对象身份——拖动父对象时不会因为重算顺序不同而互换位置。
+ */
+export interface DividePointParams {
+  n: number;
+  k: number;
+}
+
+/** 角 n 等分：在 DividePointParams 之外多一个 `branch` 选扫描方向（0 / 1 各一侧） */
+export interface DivideRayParams {
+  n: number;
+  k: number;
   branch: number;
 }
 
@@ -79,6 +119,25 @@ export interface TransformParams {
   value: number;
   /** rotate / dilate 的不动点中心（父对象给出中心点时忽略） */
   center: Vec2;
+}
+
+/**
+ * TEXT 的 payload：画布上的文字与它的锚点（文本框左上角）。
+ * 支持 `\(...\)` / `\[...\]` 内联公式，渲染层负责把公式转成可绘制的文本（`render/latex.ts`）。
+ */
+export interface TextParams {
+  text: string;
+  anchor: Vec2;
+}
+
+/**
+ * INK 的 payload：一笔自由笔迹。点集是世界坐标（缩放/平移时整笔跟着走），
+ * 线宽也是世界单位（由落笔时的屏幕像素除以缩放换算而来），颜色是 u32 RGBA。
+ */
+export interface InkParams {
+  points: readonly Vec2[];
+  color: number;
+  width: number;
 }
 
 export interface NoParams {}
@@ -241,10 +300,17 @@ export type Params =
   /** M8b：Brocard 点与旁切圆，payload 同样为空 */
   | { type: ObjType.BROCARD_FIRST; value: NoParams }
   | { type: ObjType.BROCARD_SECOND; value: NoParams }
+  /** 截取点：几何完全由 parents（宿主线 + 长度来源）决定 */
+  | { type: ObjType.CUT_POINT; value: NoParams }
+  | { type: ObjType.EQUAL_ANGLE_RAY; value: EqualAngleParams }
+  | { type: ObjType.DIVIDE_POINT; value: DividePointParams }
+  | { type: ObjType.DIVIDE_RAY; value: DivideRayParams }
   | { type: ObjType.EULER_LINE; value: NoParams }
   | { type: ObjType.SIMSON_LINE; value: NoParams }
   | { type: ObjType.RADICAL_AXIS; value: NoParams }
   | { type: ObjType.POLAR_LINE; value: NoParams }
+  | { type: ObjType.TANGENT_LINE; value: TangentParams }
+  | { type: ObjType.COMMON_TANGENT; value: CommonTangentParams }
   | { type: ObjType.CIRCUMCIRCLE; value: NoParams }
   | { type: ObjType.INCIRCLE; value: NoParams }
   | { type: ObjType.NINE_POINT_CIRCLE; value: NoParams }
@@ -279,7 +345,9 @@ export type Params =
   | { type: ObjType.CALCULATION; value: CalculationParams }
   | { type: ObjType.PARAMETER; value: ParameterParams }
   | { type: ObjType.LOCUS; value: LocusParams }
-  | { type: ObjType.ITERATION; value: IterationParams };
+  | { type: ObjType.ITERATION; value: IterationParams }
+  | { type: ObjType.TEXT; value: TextParams }
+  | { type: ObjType.INK; value: InkParams };
 
 export type ParamsType = Params['type'];
 

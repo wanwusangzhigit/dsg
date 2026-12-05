@@ -3,7 +3,7 @@ import { ByteReader, ByteWriter, chunkType, chunkTypeName, padOf } from './bytes
 import { crc32 } from './crc32';
 
 /**
- * `.gsb` 的分帧层（agents.md 8.1 / 8.2 / 8.3 / 8.8 / 8.9）：
+ * `.gsb` 的分帧层（内部规范 8.1 / 8.2 / 8.3 / 8.8 / 8.9）：
  * 32 字节文件头 + chunk 序列。这一层认识 chunk 的**名字**，不认识任何 payload 的字段。
  *
  * 8.3 规定「遇到不认识的 chunk 类型必须跳过，不得报错」，本层把它落实为更强的一条：

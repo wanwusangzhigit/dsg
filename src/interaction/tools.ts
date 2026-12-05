@@ -1,5 +1,5 @@
 /**
- * 工具表（agents.md 5 的「参数槽位机制」落到 3.5 全部可构造类型上的样子）。
+ * 工具表（内部规范 5 的「参数槽位机制」落到 3.5 全部可构造类型上的样子）。
  *
  * 这张表是**数据**：每行描述一个画布工具的签名、参数生成与提交时机，事件处理一行都不写。
  * 判断它写得好不好只有一条标准——`machine.ts` 里有没有为某个具体工具开过 `if (tool.id === …)`。
@@ -19,15 +19,17 @@
 import type { Geometry } from '../core/geometry/geometry';
 import type { Vec2 } from '../core/geometry/vec2';
 import { isLineish } from '../core/geometry/geometry';
-import { clampDecimals } from '../core/geometry/measure';
+import { clampDecimals, angleAtVertex } from '../core/geometry/measure';
 import { intersect } from '../core/geometry/intersect';
 import { paramOf } from '../core/geometry/path';
-import { dist } from '../core/geometry/vec2';
+import { angleOf, cross, dist, dot, fromAngle, fromTo, unit } from '../core/geometry/vec2';
+import { commonTangentLines, tangentLinesFromPoint, type LineSpec } from '../core/geometry/advanced';
 import { evaluate } from '../core/objects/evaluate';
 import type { Params, ParamsType, TransformKind, TransformParams } from '../core/objects/params';
 import { ObjType } from '../core/objects/types';
 import type { CursorKind } from './events';
 import type { SlotFilling, Tool, ToolInput } from './tool';
+import type { ConstructSpec } from './tool';
 import type { Slot } from './slots';
 import { implicitPointReason, slotAccepts } from './slots';
 
@@ -190,6 +192,8 @@ const POINT: Tool = {
   cursorIdle: 'crosshair',
   cursorTarget: 'pointer',
   arity: null,
+  // 点在两条线的交叉处 → 交点，而不是其中一条线上的点（用户点的是交叉，不是那条线）
+  crossing: true,
   paramsFactory: (input) => {
     const host = input.filled[0];
     if (host !== undefined && input.hover !== null) {
@@ -198,7 +202,24 @@ const POINT: Tool = {
     }
     return input.hover === null ? null : { type: ObjType.FREE_POINT, value: { x: input.hover.x, y: input.hover.y } };
   },
-  preview: (input) => (input.hover === null ? [] : [{ kind: 'point', p: input.hover }]),
+  /**
+   * 交叉处的一击：两个曲线父项一起进来，造一个 `INTERSECTION`。
+   * 与交点工具共用 `branchNear`，于是「点一下交叉处」和「交点工具点两下」得到的是同一种对象。
+   */
+  emit: (input, parents) => {
+    const g1 = input.filled[0]?.geometry;
+    const g2 = input.filled[1]?.geometry;
+    if (input.crossing === null || g1 === undefined || g2 === undefined || parents.length !== 2) return null;
+    const branch = branchNear(g1, g2, input.crossing.point);
+    if (branch === null) return null;
+    return [{ type: ObjType.INTERSECTION, parents, params: { type: ObjType.INTERSECTION, value: { branch } } }];
+  },
+  preview: (input) =>
+    input.crossing !== null
+      ? [{ kind: 'point', p: input.crossing.point }]
+      : input.hover === null
+        ? []
+        : [{ kind: 'point', p: input.hover }],
   onFull: 'restart'
 };
 
@@ -254,9 +275,48 @@ const MIDPOINT: Tool = {
   onFull: 'restart'
 };
 
+/**
+ * 两曲线交点里离参照点最近的那一支（2.1「多解时选一个」）。
+ * 分支的序列号必须与求值器一致：`intersect` 已按 (x,y) 规范化排序，所以这里直接用它的下标。
+ */
+function branchNear(g1: Geometry, g2: Geometry, ref: Vec2): number | null {
+  const hits = intersect(g1, g2);
+  if (!hits.ok || hits.value.length === 0) return null;
+  let branch = 0;
+  let best = Number.POSITIVE_INFINITY;
+  hits.value.forEach((h, i) => {
+    const d = dist(h.p, ref);
+    if (d < best) {
+      best = d;
+      branch = i;
+    }
+  });
+  return branch;
+}
+
+/**
+ * 多解切线里离落点最近的一支。序列号与 `tangentLinesFromPoint` / `commonTangentLines`
+ * 返回数组的下标一致，所以预览与实际提交选中的是同一条（4.3 不许两套）。
+ * 落点未知（Enter 提交）时取 0。
+ */
+function tangentBranchNear(lines: readonly LineSpec[], ref: Vec2 | null): number {
+  if (ref === null) return 0;
+  let branch = 0;
+  let best = Number.POSITIVE_INFINITY;
+  lines.forEach((l, i) => {
+    const e = fromTo(l.a, l.b);
+    const len = Math.hypot(e.x, e.y);
+    const d = len === 0 ? dist(l.a, ref) : Math.abs(cross(e, fromTo(l.a, ref))) / len;
+    if (d < best) {
+      best = d;
+      branch = i;
+    }
+  });
+  return branch;
+}
+
 /** 交点的分支选择：以内核排序好的解列表为准，取离本次落点最近的一支（2.1「多解时选一个」） */
 const INTERSECTION_SIGNATURE: readonly Slot[] = [slot('curve', '曲线'), slot('curve', '曲线')];
-
 const INTERSECTION: Tool = {
   id: 'intersection',
   defaultShortcut: '',
@@ -267,24 +327,20 @@ const INTERSECTION: Tool = {
   cursorIdle: 'crosshair',
   cursorTarget: 'pointer',
   arity: fixedArity(INTERSECTION_SIGNATURE),
+  // 点在两条曲线的交叉处时一击成点（`crossing.ts`）；不压交叉处仍按签名点两条曲线
+  crossing: true,
   paramsFactory: (input) => {
     const g1 = input.filled[0]?.geometry;
     const g2 = input.filled[1]?.geometry;
     if (g1 === undefined || g2 === undefined) return null;
-    const hits = intersect(g1, g2);
-    if (!hits.ok || hits.value.length === 0) return null;
     // 落点未知（Enter 提交）时取第一个解：`intersect` 已按 (x,y) 排序，序列号因此是稳定的
-    const ref = input.hover ?? midpointOf(g1, g2);
-    let branch = 0;
-    let best = Number.POSITIVE_INFINITY;
-    hits.value.forEach((h, i) => {
-      const d = dist(h.p, ref);
-      if (d < best) {
-        best = d;
-        branch = i;
-      }
-    });
-    return { type: ObjType.INTERSECTION, value: { branch } };
+    const branch = branchNear(g1, g2, input.hover ?? midpointOf(g1, g2));
+    return branch === null ? null : { type: ObjType.INTERSECTION, value: { branch } };
+  },
+  preview: (input) => {
+    // 还没选任何曲线、指针压在交叉处：预览就是将要作出的那个点
+    if (input.filled.length === 0 && input.crossing !== null) return [{ kind: 'point', p: input.crossing.point }];
+    return defaultPreview(INTERSECTION, input);
   },
   onFull: 'restart'
 };
@@ -349,6 +405,196 @@ const ANGLE_BISECTOR: Tool = {
   paramsFactory: () => ({ type: ObjType.ANGLE_BISECTOR, value: { branch: 0 } }),
   onFull: 'restart'
 };
+
+/**
+ * 截取长度（尺规作图的「圆规」）：在射线/直线上从起点量出一段等于已知长度的距离。
+ *
+ * 签名有两处与别的工具不同：
+ * - 第二个槽 `lengthInput` 同时收「线段/向量/弧」「单值长度度量」与「点」，于是长度来源有四种给法；
+ * - `arity` 要看第二个装进来的是什么：是点就还要第三槽（两点距离），否则两槽即可提交。
+ */
+const CUT_LENGTH_SIGNATURE: readonly Slot[] = [
+  slot('line', '射线/直线'),
+  slot('lengthInput', '已知线段 / 长度度量 / 第一点'),
+  slot('point', '第二点', { optional: true })
+];
+
+const CUT_LENGTH: Tool = {
+  id: 'cut-length',
+  defaultShortcut: '',
+  label: '截取长度',
+  behavior: 'slots',
+  target: ObjType.CUT_POINT,
+  signature: CUT_LENGTH_SIGNATURE,
+  cursorIdle: 'crosshair',
+  cursorTarget: 'pointer',
+  arity: (filled) => {
+    if (filled.length < 2) return null;
+    return filled[1]!.geometry.kind === 'point' ? (filled.length >= 3 ? 3 : null) : 2;
+  },
+  paramsFactory: () => noParams(ObjType.CUT_POINT),
+  onFull: 'restart'
+};
+
+/**
+ * 作一个角等于已知角：已知角是 ∠BCD（顶点在中间，与角平分线同口径），最后一条槽是目标线类。
+ * 同一个角相对目标方向有两侧，`branch` 由提交时的指针位置挑近的一侧——与交点选分支同一条思路。
+ */
+const EQUAL_ANGLE_SIGNATURE: readonly Slot[] = [
+  slot('point', '已知角边上一点 B'),
+  slot('point', '已知角顶点 C'),
+  slot('point', '已知角另一边上的点 D'),
+  slot('line', '目标射线')
+];
+
+const EQUAL_ANGLE: Tool = {
+  id: 'equal-angle',
+  defaultShortcut: '',
+  label: '作一个角等于已知角',
+  behavior: 'slots',
+  target: ObjType.EQUAL_ANGLE_RAY,
+  signature: EQUAL_ANGLE_SIGNATURE,
+  cursorIdle: 'crosshair',
+  cursorTarget: 'pointer',
+  arity: fixedArity(EQUAL_ANGLE_SIGNATURE),
+  paramsFactory: (input) => ({ type: ObjType.EQUAL_ANGLE_RAY, value: { branch: equalAngleBranch(input) } }),
+  onFull: 'restart'
+};
+
+/** 两侧里挑离指针更近的那一侧；指针未知就取 0。任何一边退化时也退回 0（求值会给出退化原因） */
+function equalAngleBranch(input: ToolInput): number {
+  const b = input.filled[0]?.geometry;
+  const c = input.filled[1]?.geometry;
+  const d = input.filled[2]?.geometry;
+  const host = input.filled[3]?.geometry;
+  if (b?.kind !== 'point' || c?.kind !== 'point' || d?.kind !== 'point' || host === undefined || !isLineish(host)) return 0;
+  if (input.hover === null) return 0;
+  const theta = angleAtVertex(b.p, c.p, d.p);
+  if (!theta.ok) return 0;
+  const base = unit(fromTo(host.a, host.b));
+  if (base.x === 0 && base.y === 0) return 0;
+  const v = fromTo(host.a, input.hover);
+  const plus = fromAngle(angleOf(base) + theta.value);
+  const minus = fromAngle(angleOf(base) - theta.value);
+  return dot(plus, v) >= dot(minus, v) ? 0 : 1;
+}
+
+/* ---- n 等分：线段 → n−1 个点；角 → n−1 条射线。份数来自外壳会话设置（默认 3） ---- */
+
+export const DEFAULT_DIVISIONS = 3;
+export const MIN_DIVISIONS = 2;
+export const MAX_DIVISIONS = 20;
+
+/** 份数夹回 [2,20]：上限是防止一次点击造出上千个对象，下限是「等分」至少两段 */
+export function clampDivisions(n: number): number {
+  if (!Number.isFinite(n)) return DEFAULT_DIVISIONS;
+  return Math.min(MAX_DIVISIONS, Math.max(MIN_DIVISIONS, Math.trunc(n)));
+}
+
+function divisionsOf(input: ToolInput): number {
+  return clampDivisions(input.docs.divisions ?? DEFAULT_DIVISIONS);
+}
+
+/** 已装槽 + 悬停中的下一槽：预览与实际提交必须看到同一份输入（4.3） */
+function withPending(input: ToolInput): readonly SlotFilling[] {
+  const pending = pendingFilling(input);
+  return pending === null ? input.filled : [...input.filled, pending];
+}
+
+const SEGMENT_DIVIDE: Tool = {
+  id: 'divide-segment',
+  defaultShortcut: '',
+  label: '线段 n 等分',
+  behavior: 'slots',
+  target: ObjType.DIVIDE_POINT,
+  signature: [slot('line', '被等分的线段')],
+  cursorIdle: 'crosshair',
+  cursorTarget: 'pointer',
+  // 只有有限长的线段才谈得上等分；直线/射线上没有「第 k 个等分点」
+  arity: (filled) => (filled.length >= 1 && filled[0]!.geometry.kind === 'segment' ? 1 : null),
+  paramsFactory: () => ({ type: ObjType.DIVIDE_POINT, value: { n: DEFAULT_DIVISIONS, k: 1 } }),
+  emit: (input, parents) => {
+    if (input.filled[0]?.geometry.kind !== 'segment') return null;
+    const n = divisionsOf(input);
+    const specs: ConstructSpec[] = [];
+    for (let k = 1; k < n; k++) {
+      specs.push({ type: ObjType.DIVIDE_POINT, parents, params: { type: ObjType.DIVIDE_POINT, value: { n, k } } });
+    }
+    return specs;
+  },
+  preview: (input) => dividePreview(input, ObjType.DIVIDE_POINT),
+  onFull: 'restart',
+  divisions: true
+};
+
+const ANGLE_DIVIDE_SIGNATURE: readonly Slot[] = [
+  slot('point', '角的一边上一点 A'),
+  slot('point', '角的顶点 B'),
+  slot('point', '另一边上的点 C')
+];
+
+const ANGLE_DIVIDE: Tool = {
+  id: 'divide-angle',
+  defaultShortcut: '',
+  label: '角 n 等分',
+  behavior: 'slots',
+  target: ObjType.DIVIDE_RAY,
+  signature: ANGLE_DIVIDE_SIGNATURE,
+  cursorIdle: 'crosshair',
+  cursorTarget: 'pointer',
+  arity: fixedArity(ANGLE_DIVIDE_SIGNATURE),
+  paramsFactory: () => ({ type: ObjType.DIVIDE_RAY, value: { n: DEFAULT_DIVISIONS, k: 1, branch: 0 } }),
+  emit: (input, parents) => {
+    const n = divisionsOf(input);
+    const branch = divideRayBranch(input, input.filled);
+    const specs: ConstructSpec[] = [];
+    for (let k = 1; k < n; k++) {
+      specs.push({ type: ObjType.DIVIDE_RAY, parents, params: { type: ObjType.DIVIDE_RAY, value: { n, k, branch } } });
+    }
+    return specs;
+  },
+  preview: (input) => dividePreview(input, ObjType.DIVIDE_RAY),
+  onFull: 'restart',
+  divisions: true
+};
+
+/** 角 n 等分扫描哪一侧：与「作等角」同口径，用指针更靠近 +θ 还是 −θ 决定 */
+function divideRayBranch(input: ToolInput, filled: readonly SlotFilling[]): number {
+  const a = filled[0]?.geometry;
+  const v = filled[1]?.geometry;
+  const c = filled[2]?.geometry;
+  if (a?.kind !== 'point' || v?.kind !== 'point' || c?.kind !== 'point') return 0;
+  if (input.hover === null) return 0;
+  const theta = angleAtVertex(a.p, v.p, c.p);
+  if (!theta.ok) return 0;
+  const base = unit(fromTo(v.p, a.p));
+  if (base.x === 0 && base.y === 0) return 0;
+  const w = fromTo(v.p, input.hover);
+  const plus = fromAngle(angleOf(base) + theta.value);
+  const minus = fromAngle(angleOf(base) - theta.value);
+  return dot(plus, w) >= dot(minus, w) ? 0 : 1;
+}
+
+/** 预览把 n−1 个对象一次性求出来；某个 k 退化时只跳过它，其余照画 */
+function dividePreview(input: ToolInput, type: ObjType.DIVIDE_POINT | ObjType.DIVIDE_RAY): readonly Geometry[] {
+  const filled = withPending(input);
+  const need = type === ObjType.DIVIDE_POINT ? 1 : 3;
+  if (filled.length < need) return [];
+  const geoms = filled.slice(0, need).map((f) => f.geometry);
+  if (type === ObjType.DIVIDE_POINT && geoms[0]?.kind !== 'segment') return [];
+  const n = divisionsOf(input);
+  const branch = type === ObjType.DIVIDE_RAY ? divideRayBranch(input, filled) : 0;
+  const out: Geometry[] = [];
+  for (let k = 1; k < n; k++) {
+    const params: Params =
+      type === ObjType.DIVIDE_POINT
+        ? { type: ObjType.DIVIDE_POINT, value: { n, k } }
+        : { type: ObjType.DIVIDE_RAY, value: { n, k, branch } };
+    const g = evaluate(type, geoms, params);
+    if (g.ok) out.push(g.value);
+  }
+  return out;
+}
 
 /**
  * 专业三角形构造（「专业构造模块」第一批）：陪位中线、陪位点、等角共轭点与三个心。
@@ -435,6 +681,8 @@ const ADVANCED_TOOLS: readonly Tool[] = (
 const CIRCLE_CP_SIGNATURE: readonly Slot[] = [slot('point', '圆心'), slot('point', '圆上一点')];
 const CIRCLE_CR_SIGNATURE: readonly Slot[] = [slot('point', '圆心'), slot('radius', '半径')];
 const CIRCLE_3P_SIGNATURE: readonly Slot[] = [slot('point', '点'), slot('point', '点'), slot('point', '点')];
+const TANGENT_SIGNATURE: readonly Slot[] = [slot('point', '圆外一点'), slot('circle', '圆')];
+const COMMON_TANGENT_SIGNATURE: readonly Slot[] = [slot('circle', '圆 1'), slot('circle', '圆 2')];
 
 /**
  * 圆的三种形态拆成三个工具（而不是一个工具两种槽位）：`CIRCLE_CP` 与 `CIRCLE_CR`
@@ -479,6 +727,45 @@ const CIRCLE_TOOLS: readonly Tool[] = [
     cursorTarget: 'pointer',
     arity: fixedArity(CIRCLE_3P_SIGNATURE),
     paramsFactory: () => noParams(ObjType.CIRCLE_3P),
+    onFull: 'restart'
+  },
+  {
+    id: 'tangent',
+    defaultShortcut: '',
+    label: '切线',
+    behavior: 'slots',
+    target: ObjType.TANGENT_LINE,
+    // 先点圆外一点、再点圆上靠近切点的位置：落点离哪条切线近就取哪条（branch 与内核解序一致）
+    signature: TANGENT_SIGNATURE,
+    cursorIdle: 'crosshair',
+    cursorTarget: 'pointer',
+    arity: fixedArity(TANGENT_SIGNATURE),
+    paramsFactory: (input) => {
+      const p = input.filled[0]?.geometry;
+      const c = input.filled[1]?.geometry;
+      if (p?.kind !== 'point' || c?.kind !== 'circle') return null;
+      const lines = tangentLinesFromPoint(c, p.p);
+      return lines.ok ? { type: ObjType.TANGENT_LINE, value: { branch: tangentBranchNear(lines.value, input.hover) } } : null;
+    },
+    onFull: 'restart'
+  },
+  {
+    id: 'common-tangent',
+    defaultShortcut: '',
+    label: '公切线',
+    behavior: 'slots',
+    target: ObjType.COMMON_TANGENT,
+    signature: COMMON_TANGENT_SIGNATURE,
+    cursorIdle: 'crosshair',
+    cursorTarget: 'pointer',
+    arity: fixedArity(COMMON_TANGENT_SIGNATURE),
+    paramsFactory: (input) => {
+      const c1 = input.filled[0]?.geometry;
+      const c2 = input.filled[1]?.geometry;
+      if (c1?.kind !== 'circle' || c2?.kind !== 'circle') return null;
+      const lines = commonTangentLines(c1, c2);
+      return lines.ok ? { type: ObjType.COMMON_TANGENT, value: { branch: tangentBranchNear(lines.value, input.hover) } } : null;
+    },
     onFull: 'restart'
   }
 ];
@@ -820,6 +1107,10 @@ export const TOOLS: readonly Tool[] = [
   ...THROUGH_TOOLS,
   PERP_FOOT,
   ANGLE_BISECTOR,
+  CUT_LENGTH,
+  EQUAL_ANGLE,
+  SEGMENT_DIVIDE,
+  ANGLE_DIVIDE,
   ...TRIANGLE_TOOLS,
   ...ADVANCED_TOOLS,
   ...CIRCLE_TOOLS,

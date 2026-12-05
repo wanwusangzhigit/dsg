@@ -11,6 +11,7 @@ import {
   brocardSecond,
   centroid,
   circumcircle,
+  commonTangentLines,
   eulerLine,
   excenter,
   excircle,
@@ -23,7 +24,8 @@ import {
   polarLine,
   radicalAxis,
   simsonLine,
-  spiralCenter
+  spiralCenter,
+  tangentLinesFromPoint
 } from '../../src/core/geometry/advanced';
 import { circumcenter, isogonalConjugate, symmedianPoint } from '../../src/core/geometry/triangle';
 import type { Result } from '../../src/core/result';
@@ -147,6 +149,74 @@ describe('圆与线族', () => {
 
   it('极点在圆心 → out_of_domain', () => {
     expect(reason(polarLine(circ({ x: 0, y: 0 }, 2), { x: 0, y: 0 }))).toBe('out_of_domain');
+  });
+});
+
+describe('圆的切线', () => {
+  const P = { x: 5, y: 0 };
+  const c = circ({ x: 0, y: 0 }, 2);
+  const distance = (p: Vec2, q: Vec2, x: Vec2): number => {
+    const e = sub(q, p);
+    return Math.abs(e.x * (x.y - p.y) - e.y * (x.x - p.x)) / Math.sqrt(lenSq(e));
+  };
+
+  it('外点两条切线：都过 P，且圆心到切线距离都等于半径', () => {
+    const lines = value(tangentLinesFromPoint(c, P));
+    expect(lines).toHaveLength(2);
+    for (const l of lines) {
+      expect(distance(l.a, l.b, P)).toBeLessThan(1e-9);
+      expect(Math.abs(distance(l.a, l.b, c.center) - c.r)).toBeLessThan(1e-9);
+    }
+    // 两条解不能重合
+    expect(Math.abs(cross(sub(lines[0]!.b, lines[0]!.a), sub(lines[1]!.b, lines[1]!.a)))).toBeGreaterThan(1e-6);
+  });
+
+  it('点在圆上只有一条切线，且垂直于半径', () => {
+    const lines = value(tangentLinesFromPoint(c, { x: 2, y: 0 }));
+    expect(lines).toHaveLength(1);
+    const l = lines[0]!;
+    expect(Math.abs(l.a.x - 2)).toBeLessThan(1e-9);
+    expect(Math.abs(l.b.x - 2)).toBeLessThan(1e-9);
+  });
+
+  it('点在圆内 → no_intersection；点在圆心 → out_of_domain', () => {
+    expect(reason(tangentLinesFromPoint(c, { x: 1, y: 0 }))).toBe('no_intersection');
+    expect(reason(tangentLinesFromPoint(c, { x: 0, y: 0 }))).toBe('out_of_domain');
+  });
+});
+
+describe('两圆公切线', () => {
+  const distance = (p: Vec2, q: Vec2, x: Vec2): number => {
+    const e = sub(q, p);
+    return Math.abs(e.x * (x.y - p.y) - e.y * (x.x - p.x)) / Math.sqrt(lenSq(e));
+  };
+  const c1 = circ({ x: 0, y: 0 }, 2);
+  const c2 = circ({ x: 5, y: 0 }, 1);
+
+  it('相离两圆 4 条：外公切线同侧、内公切线异侧', () => {
+    const lines = value(commonTangentLines(c1, c2));
+    expect(lines).toHaveLength(4);
+    for (const l of lines) {
+      expect(Math.abs(distance(l.a, l.b, c1.center) - c1.r)).toBeLessThan(1e-9);
+      expect(Math.abs(distance(l.a, l.b, c2.center) - c2.r)).toBeLessThan(1e-9);
+    }
+    // branch 0/1 是外公切线（圆心在直线同侧），2/3 是内公切线（异侧）
+    const side = (l: { a: Vec2; b: Vec2 }, p: Vec2): number => {
+      const e = sub(l.b, l.a);
+      return e.x * (p.y - l.a.y) - e.y * (p.x - l.a.x);
+    };
+    expect(side(lines[0]!, c1.center) * side(lines[0]!, c2.center)).toBeGreaterThan(0);
+    expect(side(lines[2]!, c1.center) * side(lines[2]!, c2.center)).toBeLessThan(0);
+  });
+
+  it('相交两圆只有 2 条外公切线', () => {
+    const lines = value(commonTangentLines(c1, circ({ x: 3, y: 0 }, 1.5)));
+    expect(lines).toHaveLength(2);
+  });
+
+  it('内含两圆没有公切线 → no_intersection；同心等半径 → coincident', () => {
+    expect(reason(commonTangentLines(c1, circ({ x: 0.5, y: 0 }, 0.5)))).toBe('no_intersection');
+    expect(reason(commonTangentLines(c1, circ({ x: 0, y: 0 }, 2)))).toBe('coincident');
   });
 });
 

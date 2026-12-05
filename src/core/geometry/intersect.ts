@@ -6,7 +6,7 @@ import { ANG_EPS, REL_EPS, isZero, near, normalizeAngle, sweepOf } from './toler
 import { err, ok, type Result } from '../result';
 
 /**
- * 求交（agents.md 2.1「交点」/ 3.4 数值稳定性要求）。
+ * 求交（内部规范 2.1「交点」/ 3.4 数值稳定性要求）。
  *
  * 约定：
  * - 直线类用参数式求解（等价于齐次坐标叉积），不出现斜率，因此竖直直线无奇点。

@@ -2,7 +2,7 @@ import { EVALUATORS, ObjType, type Params, type Vec2 } from '../../core/index';
 import type { RawChunk } from './frame';
 
 /**
- * `.gsb` 的文档模型（agents.md 8.4 各 chunk 的 payload 的 TypeScript 形状）。
+ * `.gsb` 的文档模型（内部规范 8.4 各 chunk 的 payload 的 TypeScript 形状）。
  *
  * 这一层是**格式的形状**，不是内核的对象模型：`Scene` 里只有几何与依赖，
  * 而文件里每个对象还带 label / style / flags（8.4、8.5）与文档级的页面、视图、单位口径。

@@ -1,5 +1,5 @@
 /**
- * 参数槽位的种类与判收（agents.md 5 的「参数槽位机制」）。
+ * 参数槽位的种类与判收（内部规范 5 的「参数槽位机制」）。
  *
  * 5 给的签名例子是「线段 = [Point, Point]」「垂线 = [Point, Line]」，这里把它落到**内核的真实口径**上：
  * 槽位种类不是按 UI 的说法发明的，而是逐一对应 `evaluate.ts` 里那些 `asPoint` / `hostLineish` /
@@ -36,6 +36,8 @@ export type SlotKind =
   | 'scalar'
   | 'radius'
   | 'finiteCurve'
+  /** 截取长度的来源：有限曲线、单值度量，或两个点里的第一个 */
+  | 'lengthInput'
   | 'vector'
   | 'shape'
   | 'mirror'
@@ -84,6 +86,15 @@ export function slotAccepts(kind: SlotKind, g: Geometry): boolean {
     case 'finiteCurve':
       // 长度不能问射线和直线（无限长），也不能问圆（该用周长）
       return g.kind === 'segment' || g.kind === 'vector' || g.kind === 'arc';
+    case 'lengthInput':
+      // 截取长度：线段/向量/弧的长度、单值长度度量，或两个点（第一点，收完还要第二点）
+      return (
+        g.kind === 'segment' ||
+        g.kind === 'vector' ||
+        g.kind === 'arc' ||
+        g.kind === 'point' ||
+        (g.kind === 'measure' && g.values.length === 1)
+      );
     case 'path':
       return domainOf(g) !== null;
     case 'scalar':

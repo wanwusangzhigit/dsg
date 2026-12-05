@@ -13,24 +13,37 @@ import { cssToRgba, rgbaToCss } from '../render/theme';
 import type { UiAction } from '../ui/action';
 import type { PropertyRow } from '../ui/panel';
 
-/** 面板行里的值改成动作里的值：`choice`/`number`/`text` 三类控件都从这一条口径出去 */
+/**
+ * 样式类动作的值落进 `style` 子对象。**改哪一格由模型决定**：从 `action.style` 里已有的那个字段推，
+ * 于是「填充色」行不会写回描边色——控件层若点名了字段，面板与对话框就会各写一套（#84）。
+ *
+ * 写回值的类型也跟着原值走：颜色/线宽/字号/线型/点样式是数字，字体名是字符串。
+ * 这一条不能省：颜色输入给的是数字，`<select>` 给的是字符串 `"1"`，若原样写回去，
+ * `lineStyle` 就变成 `"1"` 而不是 `1`——写出 `.gsb` 时 `u8` 会当场抛 `RangeError`，
+ * 于是「改了属性就保存不了」。
+ */
+function withStyle(action: UiAction, value: number | string | null): UiAction {
+  if (action.kind !== 'object' || action.style === undefined || value === null) return action;
+  const field = Object.keys(action.style)[0];
+  if (field === undefined) return action;
+  const style = action.style as Record<string, unknown>;
+  const current = style[field];
+  const next = typeof current === 'number' ? Number(value) : typeof current === 'string' ? String(value) : value;
+  return { ...action, style: { ...action.style, [field]: next } as typeof action.style };
+}
+
+/** 数字/文本/下拉控件 -> 动作。带 `style` 的对象动作走 `withStyle`，标签行走 `text`，其余对象动作写 `value` */
 function withValue(action: UiAction, value: number | string | null): UiAction {
   // `anim` 与 `object`/`mode` 同构：逐格配置行的值就是控件里那一个数，控件不许自己补默认（#84）
-  if (action.kind === 'object') return { ...action, value };
+  if (action.kind === 'object') {
+    if (action.style !== undefined) return withStyle(action, value);
+    // 标签行改的是 `text`（`applyLabel` 只读这一格）：写成 `value` 的话，输入框里的字永远落不进文档
+    if (action.op === 'label') return { ...action, text: value === null ? '' : String(value) };
+    return { ...action, value };
+  }
   // 「没填」只有取样区间那两格说得出，`mode` / `anim` 没有可空的数：那一下当没改，而不是补一个 0
   if ((action.kind === 'mode' || action.kind === 'anim') && value !== null) return { ...action, value };
   return action;
-}
-
-/**
- * 样式类动作的值落进 `style` 子对象。**改哪一格由模型决定**：从 `action.style` 里已有的那个字段推，
- * 于是一个「填充色」行不会写回描边色——控件层若点名了字段，面板与对话框就会各写一套（#84）。
- */
-function withStyle(action: UiAction, value: number | string): UiAction {
-  if (action.kind !== 'object' || action.style === undefined) return withValue(action, value);
-  const field = Object.keys(action.style)[0];
-  if (field === undefined) return action;
-  return { ...action, style: { [field]: Number(value) } };
 }
 
 export function makeButton(text: string, cls: string): HTMLButtonElement {

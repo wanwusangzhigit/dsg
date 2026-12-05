@@ -1,5 +1,5 @@
 /**
- * 对象类型枚举 —— 与 `.gsb` 文件的 `type` 字段共用（agents.md 3.5）。
+ * 对象类型枚举 —— 与 `.gsb` 文件的 `type` 字段共用（内部规范 3.5）。
  * 编号即格式中的 u16 值，扩充时只能追加新编号，不得改变既有语义（见 8.9）。
  */
 export enum ObjType {
@@ -25,6 +25,10 @@ export enum ObjType {
   /** M8b：第一 / 第二 Brocard 点（互为等角共轭），只追加不改既有编号 */
   BROCARD_FIRST = 0x001b,
   BROCARD_SECOND = 0x001c,
+  /** 截取点：在射线/直线上从起点量出与来源等长的距离（尺规作图的「截取长度」） */
+  CUT_POINT = 0x001d,
+  /** 线段的第 k 个 n 等分点（k = 1..n-1），几何由宿主线段与 payload 的 n/k 决定 */
+  DIVIDE_POINT = 0x001e,
 
   SEGMENT = 0x0010,
   RAY = 0x0011,
@@ -41,6 +45,10 @@ export enum ObjType {
   SIMSON_LINE = 0x0025,
   RADICAL_AXIS = 0x0026,
   POLAR_LINE = 0x0027,
+  /** 作一个角等于已知角：以给定射线为一边、在指定一侧作出另一条射线 */
+  EQUAL_ANGLE_RAY = 0x0028,
+  /** 已知角的第 k 条 n 等分射线（k = 1..n-1），以三点角的顶点为端点 */
+  DIVIDE_RAY = 0x0029,
 
   CIRCLE_CP = 0x0030,
   CIRCLE_CR = 0x0031,
@@ -51,6 +59,10 @@ export enum ObjType {
   NINE_POINT_CIRCLE = 0x0035,
   /** M8b：旁切圆（parents[0] 为所对顶点，轮换即得另两个） */
   EXCIRCLE = 0x0036,
+  /** 圆的切线：过圆外一点的切线（外点有两个解，branch 0/1） */
+  TANGENT_LINE = 0x0037,
+  /** 两圆的公切线：外公切线 branch 0/1、内公切线 branch 2/3（不存在的那类不占位） */
+  COMMON_TANGENT = 0x0038,
 
   ARC_ON_CIRCLE = 0x0040,
   ARC_3P = 0x0041,
@@ -78,6 +90,8 @@ export enum ObjType {
 
   TEXT = 0x0090,
   LABEL = 0x0091,
+  /** 自由笔迹（演示与编辑模式的画笔）。点集、颜色与线宽都在 payload 里，无 parents */
+  INK = 0x0092,
 
   IMAGE = 0x00a0,
 

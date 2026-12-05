@@ -1,7 +1,7 @@
 import type { CircleGeom, Geometry, LineishGeom, MeasureRange, PointGeom } from '../geometry/geometry';
 import { isLineish } from '../geometry/geometry';
 import type { Vec2 } from '../geometry/vec2';
-import { angleOf, dist, fromTo, lenSq, same, sub, unit } from '../geometry/vec2';
+import { angleOf, dist, fromAngle, fromTo, lenSq, same, sub, unit } from '../geometry/vec2';
 import { REL_EPS, normalizeAngle } from '../geometry/tolerance';
 import { domainOf, pointAt, arcSweep } from '../geometry/path';
 import { footParam, intersect } from '../geometry/intersect';
@@ -52,6 +52,7 @@ import {
   eulerLine,
   excenter,
   excircle,
+  commonTangentLines,
   gergonnePoint,
   harmonicConjugate,
   incircle as incircleOf,
@@ -62,6 +63,7 @@ import {
   radicalAxis,
   simsonLine,
   spiralCenter,
+  tangentLinesFromPoint,
   type CircleSpec,
   type LineSpec
 } from '../geometry/advanced';
@@ -88,7 +90,7 @@ import {
 import type { Override, SampleGraph } from './scene';
 
 /**
- * 各对象类型的求值函数（agents.md 3.1 几何内核 + 3.4 原语 + 3.5 类型）。
+ * 各对象类型的求值函数（内部规范 3.1 几何内核 + 3.4 原语 + 3.5 类型）。
  *
  * 硬性约束：每个求值函数都是 (parents 几何, params) 的**纯函数**，
  * 不读自身上一帧结果。这是 3.3「退化恢复后的值必须与从零重算完全一致」的前提，
@@ -138,7 +140,7 @@ function pt(p: Vec2, who: string): Result<Geometry> {
   return Number.isFinite(p.x) && Number.isFinite(p.y) ? ok({ kind: 'point', p }) : err('numeric', { who, p });
 }
 
-/** 外接圆：先平移到 p1 原点，避免大坐标下相减抵消（agents.md 3.4） */
+/** 外接圆：先平移到 p1 原点，避免大坐标下相减抵消（内部规范 3.4） */
 function circumCircle(p1: Vec2, p2: Vec2, p3: Vec2): Result<{ center: Vec2; r: number }> {
   const a = sub(p2, p1);
   const b = sub(p3, p1);
@@ -247,6 +249,32 @@ function hostLineish(parents: readonly Geometry[], i: number): Result<LineishGeo
 function unitDir(g: LineishGeom): Result<Vec2> {
   const dir = unit(fromTo(g.a, g.b));
   return dir.x === 0 && dir.y === 0 ? err('coincident', { why: 'host_degenerate' }) : ok(dir);
+}
+
+/**
+ * 「截取点」的长度来源（parents[1..2]）。
+ * 单值度量只有在类型也确实是 MEASURE_LENGTH 时才收：面积/角度的数拿来当长度是量纲错误。
+ * 取不到类型（单元测试的 NO_ENV）就不做这道类型检查，几何本身仍然有效。
+ */
+function cutLengthOf(ctx: EvalContext): Result<number> {
+  const src = ctx.parents[1];
+  if (src === undefined) return missingParent(1);
+  if (src.kind === 'measure') {
+    const type = ctx.env.types[1];
+    if (type !== undefined && type !== ObjType.MEASURE_LENGTH) {
+      return err('unsupported', { why: 'cut_needs_length_measure', got: ObjType[type] });
+    }
+    if (src.values.length !== 1) return err('unsupported', { why: 'cut_needs_scalar_measure', n: src.values.length });
+    const v = src.values[0]!;
+    return Number.isFinite(v) && v >= 0 ? ok(v) : err('invalid_input', { why: 'cut_bad_length', v });
+  }
+  if (src.kind === 'arc') return ok(arcLength(src));
+  if (isLineish(src)) return ok(dist(src.a, src.b));
+  const b = asPoint(ctx.parents, 1);
+  const c = asPoint(ctx.parents, 2);
+  if (!b.ok) return b;
+  if (!c.ok) return c;
+  return ok(dist(b.value, c.value));
 }
 
 /** 过点、方向为 dir 的无限直线；用单位方向，使显示尺度不进入世界坐标 */
@@ -364,7 +392,7 @@ function mirrorMatrix(mirror: Geometry): Result<Mat2x3> {
   return err('unsupported', { expected: 'point|lineish', got: mirror.kind });
 }
 
-/** 由 payload 与尾部父对象拼出变换矩阵（agents.md 2.6 的四种变换） */
+/** 由 payload 与尾部父对象拼出变换矩阵（内部规范 2.6 的四种变换） */
 /**
  * 由定义（kind + 字面值 + 参数父对象的几何）复合出仿射矩阵。
  * 导出给 `io/gsb/payload.ts` 填 8.4 的 `matrix` **缓存字段**：缓存必须与求值同源，
@@ -698,6 +726,94 @@ export const EVALUATORS: Partial<Record<ObjType, Evaluator>> = {
     return pt(pointAt(host.value, t.value), 'perp_foot');
   },
 
+  /**
+   * 截取点：从宿主线类的起点出发，沿它的方向量出「来源长度」——AD = BC。
+   * 来源长度有四种给法，parents[1] 的几何决定是哪一种：
+   * 线段 / 向量（|ab|）、弧（弧长）、单值长度度量、两个点（parents[1..2] 的距离）。
+   */
+  [ObjType.CUT_POINT]: (ctx) => {
+    const host = hostLineish(ctx.parents, 0);
+    if (!host.ok) return host;
+    const dir = unitDir(host.value);
+    if (!dir.ok) return dir;
+    const length = cutLengthOf(ctx);
+    if (!length.ok) return length;
+    return pt(
+      { x: host.value.a.x + dir.value.x * length.value, y: host.value.a.y + dir.value.y * length.value },
+      'cut_point'
+    );
+  },
+
+  /**
+   * 作一个角等于已知角：parents = [B, C, D, 目标线类]，已知角是 ∠BCD（顶点 C）。
+   * 输出以目标线类起点 A 为端点、与目标方向成 ±∠BCD 的射线；`branch` 决定落在哪一侧。
+   */
+  [ObjType.EQUAL_ANGLE_RAY]: (ctx) => {
+    const b = asPoint(ctx.parents, 0);
+    const c = asPoint(ctx.parents, 1);
+    const d = asPoint(ctx.parents, 2);
+    const host = hostLineish(ctx.parents, 3);
+    if (!b.ok) return b;
+    if (!c.ok) return c;
+    if (!d.ok) return d;
+    if (!host.ok) return host;
+    const theta = angleAtVertex(b.value, c.value, d.value);
+    if (!theta.ok) return theta;
+    const dir = unitDir(host.value);
+    if (!dir.ok) return dir;
+    const branch = pick(ctx.params, ObjType.EQUAL_ANGLE_RAY);
+    if (!branch.ok) return branch;
+    const side = branch.value.branch === 0 ? 1 : -1;
+    const out = fromAngle(angleOf(dir.value) + side * theta.value);
+    return ok({ kind: 'ray', a: host.value.a, b: { x: host.value.a.x + out.x, y: host.value.a.y + out.y } });
+  },
+
+  /**
+   * 线段 n 等分点：parents = [线段]，payload {n,k}，返回 a + (b−a)·k/n。
+   * n 与 k 都是对象身份的一部分：文件里越界就明确报错，不悄悄取模（同一个 k 不能画在别的位置）。
+   */
+  [ObjType.DIVIDE_POINT]: (ctx) => {
+    const host = ctx.parents[0];
+    if (host === undefined) return missingParent(0);
+    if (host.kind !== 'segment') return err('unsupported', { expected: 'segment', got: host.kind });
+    const p = pick(ctx.params, ObjType.DIVIDE_POINT);
+    if (!p.ok) return p;
+    const { n, k } = p.value;
+    if (!Number.isInteger(n) || n < 2) return err('invalid_input', { why: 'divide_n', n });
+    if (!Number.isInteger(k) || k < 1 || k >= n) return err('invalid_input', { why: 'divide_k', k, n });
+    const t = k / n;
+    return pt(
+      { x: host.a.x + (host.b.x - host.a.x) * t, y: host.a.y + (host.b.y - host.a.y) * t },
+      'divide_point'
+    );
+  },
+
+  /**
+   * 角 n 等分射线：parents = [A, 顶点 B, C]，从 BA 向 BC 方向扫过 ∠ABC 的 k/n 处。
+   * `branch` 与「作等角」同一口径：0 / 1 各取一侧，重算时不会左右跳。
+   */
+  [ObjType.DIVIDE_RAY]: (ctx) => {
+    const a = asPoint(ctx.parents, 0);
+    const vertex = asPoint(ctx.parents, 1);
+    const c = asPoint(ctx.parents, 2);
+    if (!a.ok) return a;
+    if (!vertex.ok) return vertex;
+    if (!c.ok) return c;
+    const theta = angleAtVertex(a.value, vertex.value, c.value);
+    if (!theta.ok) return theta;
+    const p = pick(ctx.params, ObjType.DIVIDE_RAY);
+    if (!p.ok) return p;
+    const { n, k, branch } = p.value;
+    if (!Number.isInteger(n) || n < 2) return err('invalid_input', { why: 'divide_n', n });
+    if (!Number.isInteger(k) || k < 1 || k >= n) return err('invalid_input', { why: 'divide_k', k, n });
+    const u = unit(fromTo(vertex.value, a.value));
+    const v = unit(fromTo(vertex.value, c.value));
+    if ((u.x === 0 && u.y === 0) || (v.x === 0 && v.y === 0)) return err('coincident', { why: 'vertex_equals_side' });
+    const side = branch === 0 ? 1 : -1;
+    const out = fromAngle(angleOf(u) + side * theta.value * (k / n));
+    return ok({ kind: 'ray', a: vertex.value, b: { x: vertex.value.x + out.x, y: vertex.value.y + out.y } });
+  },
+
   /* ---- 专业构造模块：三角形的心与等角共轭族。几何公式全在 geometry/triangle.ts，这里只取父点 ---- */
   [ObjType.SYMMEDIAN_POINT]: trianglePointEvaluator(symmedianPoint, 'symmedian_point'),
   [ObjType.ORTHOCENTER]: trianglePointEvaluator(orthocenter, 'orthocenter'),
@@ -744,6 +860,30 @@ export const EVALUATORS: Partial<Record<ObjType, Evaluator>> = {
     if (!p.ok) return p;
     const l = polarLine(c.value, p.value);
     return l.ok ? ok(lineGeom(l.value)) : l;
+  },
+  [ObjType.TANGENT_LINE]: (ctx) => {
+    const p = asPoint(ctx.parents, 0);
+    const c = asCircle(ctx.parents, 1);
+    if (!p.ok) return p;
+    if (!c.ok) return c;
+    const prm = pick(ctx.params, ObjType.TANGENT_LINE);
+    if (!prm.ok) return prm;
+    const lines = tangentLinesFromPoint(c.value, p.value);
+    if (!lines.ok) return lines;
+    const one = lines.value[prm.value.branch ?? 0];
+    return one === undefined ? err('no_intersection', { why: 'tangent_branch_out_of_range' }) : ok(lineGeom(one));
+  },
+  [ObjType.COMMON_TANGENT]: (ctx) => {
+    const c1 = asCircle(ctx.parents, 0);
+    const c2 = asCircle(ctx.parents, 1);
+    if (!c1.ok) return c1;
+    if (!c2.ok) return c2;
+    const prm = pick(ctx.params, ObjType.COMMON_TANGENT);
+    if (!prm.ok) return prm;
+    const lines = commonTangentLines(c1.value, c2.value);
+    if (!lines.ok) return lines;
+    const one = lines.value[prm.value.branch ?? 0];
+    return one === undefined ? err('no_intersection', { why: 'common_tangent_branch_out_of_range' }) : ok(lineGeom(one));
   },
 
   /* ---- M8b：旁切圆与 Brocard 点。同样只做「取父点 → 调公式 → 包 Geometry」 ---- */
@@ -1085,7 +1225,23 @@ export const EVALUATORS: Partial<Record<ObjType, Evaluator>> = {
 
   [ObjType.LOCUS]: (ctx) => locus(ctx),
 
-  [ObjType.ITERATION]: (ctx) => iteration(ctx)
+  [ObjType.ITERATION]: (ctx) => iteration(ctx),
+
+  // 画布上的文字：内容与锚点都是 payload 的真值，没有 parents
+  [ObjType.TEXT]: (ctx) => {
+    const p = pick(ctx.params, ObjType.TEXT);
+    if (!p.ok) return p;
+    if (p.value.text.length === 0) return err('unsupported', { type: ObjType.TEXT, why: 'empty_text' });
+    return ok({ kind: 'text', anchor: p.value.anchor, text: p.value.text });
+  },
+
+  // 自由笔迹：payload 原样成为几何。点集为空时没有可画的东西
+  [ObjType.INK]: (ctx) => {
+    const p = pick(ctx.params, ObjType.INK);
+    if (!p.ok) return p;
+    if (p.value.points.length === 0) return err('unsupported', { type: ObjType.INK, why: 'empty_ink' });
+    return ok({ kind: 'ink', points: p.value.points, color: p.value.color, width: p.value.width });
+  }
 };
 
 export function evaluate(

@@ -150,7 +150,7 @@ describe('PERP_FOOT', () => {
     );
   });
 
-  it('垂足落在线段外 → out_of_domain（agents.md 3.3 举例的情形）', () => {
+  it('垂足落在线段外 → out_of_domain（内部规范 3.3 举例的情形）', () => {
     const e = expectErr(
       evaluate(ObjType.PERP_FOOT, [point(P(9, 3)), seg(P(0, 0), P(1, 0))], noP(ObjType.PERP_FOOT)),
       'out_of_domain'
@@ -164,6 +164,90 @@ describe('PERP_FOOT', () => {
 
   it('宿主是圆 → unsupported', () => {
     expectErr(evaluate(ObjType.PERP_FOOT, [point(P(1, 1)), circle(0, 0, 1)], noP(ObjType.PERP_FOOT)), 'unsupported');
+  });
+});
+
+describe('CUT_POINT 截取长度', () => {
+  const cut = (): Params => ({ type: ObjType.CUT_POINT, value: {} } as Params);
+
+  it('在射线上从端点量出与已知线段等长的一段（AD = BC）', () => {
+    expectVec(asVec(expectOk(evaluate(ObjType.CUT_POINT, [ray(P(0, 0), P(0, 5)), seg(P(1, 1), P(4, 5))], cut()))), P(0, 5));
+  });
+
+  it('来源是单值长度度量时按数值截取', () => {
+    expectVec(asVec(expectOk(evaluate(ObjType.CUT_POINT, [seg(P(0, 0), P(10, 0)), measure(3.5)], cut()))), P(3.5, 0));
+  });
+
+  it('来源是两个点时按两点距离截取', () => {
+    const g = evaluate(ObjType.CUT_POINT, [line(P(2, 2), P(2, 3)), point(P(0, 0)), point(P(3, 4))], cut());
+    expectVec(asVec(expectOk(g)), P(2, 7));
+  });
+
+  it('宿主退化（起点 = 方向点）→ coincident', () => {
+    expectErr(evaluate(ObjType.CUT_POINT, [seg(P(1, 1), P(1, 1)), measure(2)], cut()), 'coincident');
+  });
+
+  it('两点来源只给了一个点 → missing_parent', () => {
+    expectErr(evaluate(ObjType.CUT_POINT, [seg(P(0, 0), P(1, 0)), point(P(3, 4))], cut()), 'missing_parent');
+  });
+});
+
+describe('EQUAL_ANGLE_RAY 作一个角等于已知角', () => {
+  const eq = (branch: number): Params => ({ type: ObjType.EQUAL_ANGLE_RAY, value: { branch } });
+  // 已知 ∠BCD = 90°：B(1,0)、顶点 C(0,0)、D(0,1)；目标射线从 (2,2) 指向 +x
+  const parents = [point(P(1, 0)), point(P(0, 0)), point(P(0, 1)), ray(P(2, 2), P(3, 2))];
+
+  it('以目标射线为一边、按 branch 落在两侧', () => {
+    const plus = asLine(expectOk(evaluate(ObjType.EQUAL_ANGLE_RAY, parents, eq(0))));
+    const minus = asLine(expectOk(evaluate(ObjType.EQUAL_ANGLE_RAY, parents, eq(1))));
+    expectVec(plus.a, P(2, 2));
+    expectVec(plus.b, P(2, 3));
+    expectVec(minus.b, P(2, 1));
+  });
+
+  it('已知角退化（顶点与边上点重合）→ coincident', () => {
+    const flat = [point(P(0, 0)), point(P(0, 0)), point(P(0, 1)), ray(P(2, 2), P(3, 2))];
+    expectErr(evaluate(ObjType.EQUAL_ANGLE_RAY, flat, eq(0)), 'coincident');
+  });
+
+  it('目标方向退化 → coincident', () => {
+    const still = [point(P(1, 0)), point(P(0, 0)), point(P(0, 1)), ray(P(2, 2), P(2, 2))];
+    expectErr(evaluate(ObjType.EQUAL_ANGLE_RAY, still, eq(0)), 'coincident');
+  });
+});
+
+describe('DIVIDE_POINT / DIVIDE_RAY n 等分', () => {
+  const dp = (n: number, k: number): Params => ({ type: ObjType.DIVIDE_POINT, value: { n, k } });
+  const dr = (n: number, k: number, branch = 0): Params => ({ type: ObjType.DIVIDE_RAY, value: { n, k, branch } });
+
+  it('线段三等分点落在 1/3、2/3', () => {
+    const host = seg(P(0, 0), P(6, 3));
+    expectVec(asVec(expectOk(evaluate(ObjType.DIVIDE_POINT, [host], dp(3, 1)))), P(2, 1));
+    expectVec(asVec(expectOk(evaluate(ObjType.DIVIDE_POINT, [host], dp(3, 2)))), P(4, 2));
+  });
+
+  it('n 或 k 越界 → invalid_input；宿主不是线段 → unsupported', () => {
+    const host = seg(P(0, 0), P(6, 3));
+    expectErr(evaluate(ObjType.DIVIDE_POINT, [host], dp(1, 1)), 'invalid_input');
+    expectErr(evaluate(ObjType.DIVIDE_POINT, [host], dp(3, 0)), 'invalid_input');
+    expectErr(evaluate(ObjType.DIVIDE_POINT, [host], dp(3, 3)), 'invalid_input');
+    expectErr(evaluate(ObjType.DIVIDE_POINT, [ray(P(0, 0), P(6, 3))], dp(3, 1)), 'unsupported');
+  });
+
+  it('角的 n 等分射线按 k/n 扫过已知角，branch 换一侧', () => {
+    const parents = [point(P(1, 0)), point(P(0, 0)), point(P(0, 1))];
+    const r1 = asLine(expectOk(evaluate(ObjType.DIVIDE_RAY, parents, dr(3, 1))));
+    const r2 = asLine(expectOk(evaluate(ObjType.DIVIDE_RAY, parents, dr(3, 2))));
+    const mirror = asLine(expectOk(evaluate(ObjType.DIVIDE_RAY, parents, dr(3, 1, 1))));
+    expectVec(r1.a, P(0, 0));
+    expectVec(r1.b, P(Math.sqrt(3) / 2, 0.5));
+    expectVec(r2.b, P(0.5, Math.sqrt(3) / 2));
+    expectVec(mirror.b, P(Math.sqrt(3) / 2, -0.5));
+  });
+
+  it('顶点与边上点重合 → coincident', () => {
+    const flat = [point(P(0, 0)), point(P(0, 0)), point(P(0, 1))];
+    expectErr(evaluate(ObjType.DIVIDE_RAY, flat, dr(3, 1)), 'coincident');
   });
 });
 
@@ -362,7 +446,8 @@ describe('弧', () => {
 
 describe('未实现与损坏输入', () => {
   it('内核尚未实现的类型明确报 unsupported，而不是静默产出错误几何', () => {
-    const e = expectErr(evaluate(ObjType.TEXT, [], noP(ObjType.TEXT)), 'unsupported');
+    // TEXT / INK 已有求值器；LABEL 仍是「类型认识但没有求值器」的样本
+    const e = expectErr(evaluate(ObjType.LABEL, [], noP(ObjType.LABEL)), 'unsupported');
     expect(whyOf(e)).toBe('evaluator_not_implemented');
   });
 

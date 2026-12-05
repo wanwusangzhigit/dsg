@@ -1,5 +1,5 @@
 /**
- * 菜单模型（agents.md 4.1 / 4.5 / 4.6）——**全部工具项由 `ALL_TOOLS` 推导，不抄清单**。
+ * 菜单模型（内部规范 4.1 / 4.5 / 4.6）——**全部工具项由 `ALL_TOOLS` 推导，不抄清单**。
  *
  * 第 5 章的工具表是唯一事实来源，菜单只是它的一个投影：按构造出的 `ObjType` 落在哪一段编号
  * 决定这项进哪个菜单（`TYPE_RANGES`）。这么做的全部理由是一条会真实发生的事故：
@@ -23,12 +23,12 @@ import { typeLabel } from '../interaction/machine';
 import { ALL_TOOLS } from '../interaction/tools';
 import type { Tool } from '../interaction/tool';
 import { GRID_MODE_NAMES, PAGE_FLAG_NAMES, actionKey, actionMatches, type UiAction } from './action';
-import type { GridModeName, PanelId, PageFlagName } from './action';
+import type { GridModeName, PageFlagName } from './action';
 import { defaultShortcuts, shortcutFor } from './shortcuts';
-import { groupsOfMenu } from './tool_groups';
+import { barGroupsOfMenu, groupsOfMenu, TOOL_GROUPS } from './tool_groups';
 
 /** 一级菜单的 id；顺序即菜单栏从左到右的顺序（4.5 参考布局） */
-export const MENU_IDS = ['file', 'edit', 'display', 'tools', 'construct', 'measure', 'transform', 'help'] as const;
+export const MENU_IDS = ['file', 'edit', 'display', 'tools', 'construct', 'measure', 'transform', 'present', 'help'] as const;
 export type MenuId = (typeof MENU_IDS)[number];
 
 const MENU_TITLES: Record<MenuId, string> = {
@@ -39,6 +39,7 @@ const MENU_TITLES: Record<MenuId, string> = {
   construct: '构造',
   measure: '度量',
   transform: '变换',
+  present: '演示',
   help: '帮助'
 };
 
@@ -51,10 +52,12 @@ export const TYPE_RANGES: readonly { readonly lo: number; readonly hi: number; r
   { lo: 0x0001, hi: 0x0001, menu: 'tools' },
   { lo: 0x0003, hi: 0x000a, menu: 'construct' },
   { lo: 0x0010, hi: 0x0013, menu: 'tools' },
-  { lo: 0x0014, hi: 0x001c, menu: 'construct' },
-  { lo: 0x0020, hi: 0x0027, menu: 'construct' },
+  { lo: 0x0014, hi: 0x001e, menu: 'construct' },
+  { lo: 0x0020, hi: 0x0029, menu: 'construct' },
   { lo: 0x0030, hi: 0x0032, menu: 'tools' },
   { lo: 0x0033, hi: 0x0036, menu: 'construct' },
+  // 切线与公切线是「圆的工具」，跟三种画圆一起留在工具菜单/圆工具组里
+  { lo: 0x0037, hi: 0x0038, menu: 'tools' },
   { lo: 0x0040, hi: 0x0041, menu: 'construct' },
   { lo: 0x0050, hi: 0x0050, menu: 'tools' },
   { lo: 0x0051, hi: 0x0054, menu: 'construct' },
@@ -109,23 +112,6 @@ export interface Menu {
   readonly title: string;
   readonly items: readonly MenuItem[];
 }
-
-/** 面板的显示标题与图标名（4.5 的三块可停靠区域） */
-export const PANEL_TITLES: Record<PanelId, string> = {
-  tools: '工具栏',
-  properties: '属性面板',
-  objects: '对象列表'
-};
-
-/**
- * 图标栏（最左那一条）用的短名。全名放不下一列 44 像素，而这条上放图标又没有图标资源，
- * 于是取「一眼认得出是哪一块」的两个字；完整名字进 `title`，鼠标停上去还在。
- */
-export const PANEL_SHORT: Record<PanelId, string> = {
-  tools: '工具',
-  properties: '属性',
-  objects: '对象'
-};
 
 /* ---------------------------------------------------------------- 工具投影 */
 
@@ -263,46 +249,82 @@ const FLAG_LABELS: Record<PageFlagName, string> = {
   pageLocked: '锁定整页'
 };
 
+/**
+ * 「显示」菜单：按主题收成六组子菜单，顶部不再摊开二十多项。
+ * 分组只改呈现层级，动作 key 与快捷键表不动——可达性查询仍能逐项找到。
+ */
 const DISPLAY_ITEMS: readonly MenuItem[] = [
-  ...PAGE_FLAG_NAMES.map((flag) => ({
-    id: `display:${flag}`,
-    label: FLAG_LABELS[flag],
-    action: { kind: 'flag' as const, flag, on: 'toggle' as const }
-    // 整页锁定不再挂 `pending`：它的消费者是 `Page.selectable()` 与命中表的 `locked` 位（#88），
-    // 一条页面级叠加闸，不改写逐对象锁定位
-  })),
-  { id: 'display:snap', label: '吸附点', action: { kind: 'mode', mode: 'snap', on: 'toggle' } },
-  // 吸附的两个目标各一条平铺项而不是收进子菜单：`#72` 要求属性面板每一行都能在菜单里找到同一个
-  // action key。宁可菜单长两行，也不让面板那两行成为孤项（与步数上限无关，是 #72 的一致性要求）
-  { id: 'display:snapGrid', label: '吸附到格点', action: { kind: 'mode', mode: 'snapGrid', on: 'toggle' } },
-  { id: 'display:snapObject', label: '吸附到对象', action: { kind: 'mode', mode: 'snapObject', on: 'toggle' } },
-  { id: 'display:gridPattern', label: '网格图案', children: GRID_PATTERN_CHILDREN, separatorBefore: true },
-  { id: 'display:zoomIn', label: '放大', action: { kind: 'view', op: 'zoomIn' } },
-  { id: 'display:zoomOut', label: '缩小', action: { kind: 'view', op: 'zoomOut' } },
-  { id: 'display:zoomReset', label: '实际大小', action: { kind: 'view', op: 'zoomReset' } },
-  { id: 'display:zoomFit', label: '缩放到全图', action: { kind: 'view', op: 'zoomFit' } },
-  { id: 'display:label', label: '显示标签', action: { kind: 'object', op: 'labelVisible', on: 'toggle' } },
-  { id: 'display:editLabel', label: '编辑标签 / 文本', action: { kind: 'object', op: 'label', text: '' } },
-  { id: 'display:hide', label: '隐藏对象', action: { kind: 'object', op: 'visible', on: false } },
-  { id: 'display:show', label: '显示隐藏对象', action: { kind: 'object', op: 'visible', on: true } },
-  { id: 'display:lock', label: '锁定对象', action: { kind: 'object', op: 'locked', on: true } },
-  { id: 'display:unlock', label: '解锁对象', action: { kind: 'object', op: 'locked', on: false } },
-  { id: 'display:animate', label: '动画…', action: { kind: 'dialog', which: 'animate' }, separatorBefore: true },
-  { id: 'display:animToggle', label: '播放 / 暂停动画', action: { kind: 'anim', op: 'toggle' } },
-  { id: 'display:animStop', label: '停止动画（回到播放之前）', action: { kind: 'anim', op: 'stop' } },
-  // 倍率做成子菜单而不是五行平铺：五个预设都是同一条动作的值，平铺会把「显示」菜单撑到看不见别的
-  { id: 'display:animRate', label: '动画速度', children: ANIM_RATE_CHILDREN },
-  { id: 'display:animRecord', label: '记录当前状态', action: { kind: 'anim', op: 'record' } },
-  { id: 'display:panel:tools', label: PANEL_TITLES.tools, action: { kind: 'panel', panel: 'tools', op: 'toggle' }, separatorBefore: true },
-  { id: 'display:panel:properties', label: PANEL_TITLES.properties, action: { kind: 'panel', panel: 'properties', op: 'toggle' } },
-  { id: 'display:panel:objects', label: PANEL_TITLES.objects, action: { kind: 'panel', panel: 'objects', op: 'toggle' } },
-  { id: 'display:resetLayout', label: '重置界面布局', action: { kind: 'panel', panel: 'all', op: 'resetLayout' }, separatorBefore: true },
-  // 「进入演示模式」不能写成单向：这一项与 F5 走的是同一个 action，若 action 是 `on: true`，
-  // 那么进得去、出不来（菜单栏又正好被隐藏了）。开关项就得是 toggle，状态由勾表示
-  { id: 'display:presentation', label: '演示模式', action: { kind: 'mode', mode: 'presentation', on: 'toggle' }, separatorBefore: true }
+  {
+    id: 'display:view',
+    label: '页面显示',
+    children: PAGE_FLAG_NAMES.map((flag) => ({
+      id: `display:${flag}`,
+      label: FLAG_LABELS[flag],
+      action: { kind: 'flag' as const, flag, on: 'toggle' as const }
+    }))
+  },
+  // 网格图案：四个互斥项收进子菜单，避免把「页面显示」撑长
+  { id: 'display:gridPattern', label: '网格图案', children: GRID_PATTERN_CHILDREN },
+  {
+    id: 'display:snapGroup',
+    label: '吸附',
+    children: [
+      { id: 'display:snap', label: '吸附点', action: { kind: 'mode', mode: 'snap', on: 'toggle' } },
+      { id: 'display:snapGrid', label: '吸附到格点', action: { kind: 'mode', mode: 'snapGrid', on: 'toggle' } },
+      { id: 'display:snapObject', label: '吸附到对象', action: { kind: 'mode', mode: 'snapObject', on: 'toggle' } }
+    ]
+  },
+  {
+    id: 'display:zoom',
+    label: '缩放',
+    children: [
+      { id: 'display:zoomIn', label: '放大', action: { kind: 'view', op: 'zoomIn' } },
+      { id: 'display:zoomOut', label: '缩小', action: { kind: 'view', op: 'zoomOut' } },
+      { id: 'display:zoomReset', label: '实际大小', action: { kind: 'view', op: 'zoomReset' } },
+      { id: 'display:zoomFit', label: '缩放到全图', action: { kind: 'view', op: 'zoomFit' } }
+    ]
+  },
+  {
+    id: 'display:objects',
+    label: '对象显示',
+    children: [
+      { id: 'display:label', label: '显示标签', action: { kind: 'object', op: 'labelVisible', on: 'toggle' } },
+      { id: 'display:editLabel', label: '编辑标签 / 文本', action: { kind: 'object', op: 'label', text: '' } },
+      { id: 'display:hide', label: '隐藏对象', action: { kind: 'object', op: 'visible', on: false } },
+      { id: 'display:show', label: '显示隐藏对象', action: { kind: 'object', op: 'visible', on: true } },
+      { id: 'display:lock', label: '锁定对象', action: { kind: 'object', op: 'locked', on: true } },
+      { id: 'display:unlock', label: '解锁对象', action: { kind: 'object', op: 'locked', on: false } }
+    ]
+  },
+  {
+    id: 'display:anim',
+    label: '动画',
+    children: [
+      { id: 'display:animate', label: '动画…', action: { kind: 'dialog', which: 'animate' } },
+      { id: 'display:animToggle', label: '播放 / 暂停动画', action: { kind: 'anim', op: 'toggle' } },
+      { id: 'display:animStop', label: '停止动画（回到播放之前）', action: { kind: 'anim', op: 'stop' } },
+      { id: 'display:animRate', label: '动画速度', children: ANIM_RATE_CHILDREN },
+      { id: 'display:animRecord', label: '记录当前状态', action: { kind: 'anim', op: 'record' } }
+    ]
+  },
+  { id: 'display:resetLayout', label: '重置界面布局', action: { kind: 'panel', panel: 'all', op: 'resetLayout' }, separatorBefore: true }
+];
+
+/**
+ * 独立的「演示」菜单：进入/退出演示模式，以及两种模式共用的白板工具（画笔 / 橡皮 / 文字）。
+ * 演示退出走 `mode:presentation on:false`，由外壳在退出前弹「保存 / 不保存 / 取消」。
+ */
+const PRESENT_ITEMS: readonly MenuItem[] = [
+  { id: 'present:enter', label: '进入演示模式', action: { kind: 'mode', mode: 'presentation', on: true } },
+  { id: 'present:exit', label: '退出演示模式', action: { kind: 'mode', mode: 'presentation', on: false } },
+  { id: 'present:select', label: '选择（移动图形）', action: { kind: 'mode', mode: 'select', on: true }, separatorBefore: true },
+  { id: 'present:pen', label: '画笔', action: { kind: 'mode', mode: 'pen', on: true } },
+  { id: 'present:eraser', label: '橡皮', action: { kind: 'mode', mode: 'eraser', on: true } },
+  { id: 'present:text', label: '文字', action: { kind: 'mode', mode: 'text', on: true } }
 ];
 
 const HELP_ITEMS: readonly MenuItem[] = [
+  { id: 'help:tutorial', label: '新手教学', action: { kind: 'tutorial', op: 'start' } },
   { id: 'help:keys', label: '快捷键与手势…', action: { kind: 'dialog', which: 'shortcuts' } },
   { id: 'help:iter', label: '迭代表…', action: { kind: 'dialog', which: 'iterTable' } },
   { id: 'help:about', label: '关于几何画板', action: { kind: 'dialog', which: 'about' }, separatorBefore: true }
@@ -326,7 +348,7 @@ export function hintsFor(table: Readonly<Record<string, string>>): (items: reado
 }
 
 /**
- * 「编辑 → 撤销 构造中点」：把撤销栈顶那一句拼进菜单项（agents.md 第 6 章给 `label` 留的显示位）。
+ * 「编辑 → 撤销 构造中点」：把撤销栈顶那一句拼进菜单项（内部规范 第 6 章给 `label` 留的显示位）。
  *
  * 与 `hintsFor` 同一条理由：菜单项的文案是**别处的表投影出来的**，不是这里手抄的。
  * 空栈时标签保持光秃秃的「撤销」——「撤销 （无）」这种写法只是把禁用态翻译成了噪音，
@@ -352,9 +374,11 @@ export const MENUS: readonly Menu[] = MENU_IDS.map((id) => {
         ? EDIT_ITEMS
         : id === 'display'
           ? DISPLAY_ITEMS
-          : id === 'help'
-            ? HELP_ITEMS
-            : toolItems(id)
+          : id === 'present'
+            ? PRESENT_ITEMS
+            : id === 'help'
+              ? HELP_ITEMS
+              : toolItems(id)
   );
   return { id, title: MENU_TITLES[id], items };
 });
@@ -363,6 +387,21 @@ export function menuById(id: MenuId): Menu {
   const m = MENUS.find((x) => x.id === id);
   if (m === undefined) throw new Error(`没有这个菜单：${id}`);
   return m;
+}
+
+/**
+ * 菜单栏下拉里实际展开的项（呈现投影）。`MENUS` / `menuById` 仍是完整模型：
+ * 工具文件夹的「更多工具」与可达性查询都从完整表取。
+ * 当前只有「构造」收窄为基本构造（`tool_groups.ts` 的 `MENU_BAR_GROUPS`），
+ * 其余构造工具留在工具文件夹里，`buildEntries` 会为它们补上那条路径，入口不丢。
+ */
+export function menuBarItems(menuId: MenuId): readonly MenuItem[] {
+  const menu = menuById(menuId);
+  const all = groupsOfMenu(menuId);
+  const bar = barGroupsOfMenu(menuId);
+  if (bar.length === all.length) return menu.items;
+  const allow = new Set(bar.map((g) => g.id));
+  return menu.items.filter((i) => i.groupId !== undefined && allow.has(i.groupId));
 }
 
 /* ---------------------------------------- 入口面与可达性查询（基础设施，非纪律） */
@@ -405,17 +444,29 @@ export const ALL_ENTRIES: readonly UiEntry[] = buildEntries();
 
 function buildEntries(): readonly UiEntry[] {
   const out: UiEntry[] = [];
-  // 菜单栏：点标题 1 步，标题下的项 2 步，子菜单再 +1
+  // 菜单栏：点标题 1 步，标题下的项 2 步，子菜单再 +1。
+  // 用 `menuBarItems` 而不是 `menu.items`：构造菜单只展开基础构造，其余构造工具
+  // 的实际入口是工具文件夹（下面那一段补路径），「每条工具都有路」的守卫因此仍然成立。
   for (const menu of MENUS) {
-    out.push(...menuEntries(menu, [menu.title], 2));
+    out.push(...menuEntries({ ...menu, items: menuBarItems(menu.id) }, [menu.title], 2));
   }
-  // 工具栏（左侧可折叠列）：图元类工具一次点击直达，与「工具」菜单是同一批项
+  // 工具栏（左侧图标条）：图元类工具一次点击直达，与「工具」菜单是同一批项
   for (const item of menuById('tools').items) {
     if (item.action !== undefined) out.push({ surface: 'palette', clicks: 1, via: [item.label], action: item.action });
   }
-  // 面板图标栏：面板收起或隐藏后仍要能一次点开（4.2 的显隐是偏好，不是「找不到了」）
-  for (const panel of Object.keys(PANEL_TITLES) as PanelId[]) {
-    out.push({ surface: 'rail', clicks: 1, via: [PANEL_TITLES[panel]], action: { kind: 'panel', panel, op: 'show' } });
+  // 工具文件夹（「更多工具」）：文件夹 → 语义组 → 工具，三次点击。13 个组是它的完整内容，
+  // 不论菜单栏是否收窄都从这里露出——键位编辑器因此能给出真实可点的路径。
+  for (const g of TOOL_GROUPS) {
+    for (const id of g.members) {
+      const tool = ALL_TOOLS.find((t) => t.id === id);
+      if (tool === undefined) continue;
+      out.push({
+        surface: 'palette',
+        clicks: 3,
+        via: ['工具文件夹', g.label, tool.label],
+        action: { kind: 'tool', toolId: id }
+      });
+    }
   }
   // 页面标签栏（4.5）：切页一次点击
   out.push({ surface: 'tabs', clicks: 1, via: ['页面标签'], action: { kind: 'page', op: 'goto' } });
@@ -479,7 +530,6 @@ const OBJECT_SHARED: readonly MenuItem[] = [
   { id: 'ctx:locked', label: '锁定', action: { kind: 'object', op: 'locked', on: true } },
   // 右键的「复制」取的是当前选择集（长按那一下已经把它选中了），与菜单里那条是同一个 action（#84）
   { id: 'ctx:copy', label: '复制', action: { kind: 'selection', op: 'copy' } },
-  { id: 'ctx:props', label: '属性面板', action: { kind: 'panel', panel: 'properties', op: 'show' }, separatorBefore: true },
   { id: 'ctx:delete', label: '删除', action: { kind: 'object', op: 'delete' } }
 ];
 
@@ -493,8 +543,7 @@ export function contextMenuFor(cls: ContextClass): readonly MenuItem[] {
       { id: 'ctx:select', label: '全选', action: { kind: 'selection', op: 'all' } },
       { id: 'ctx:paste', label: '粘贴', action: { kind: 'selection', op: 'paste' } },
       { id: 'ctx:zoomReset', label: '实际大小', action: { kind: 'view', op: 'zoomReset' } },
-      { id: 'ctx:grid', label: '网格', action: { kind: 'flag', flag: 'showGrid', on: 'toggle' } },
-      { id: 'ctx:props', label: '属性面板', action: { kind: 'panel', panel: 'properties', op: 'show' } }
+      { id: 'ctx:grid', label: '网格', action: { kind: 'flag', flag: 'showGrid', on: 'toggle' } }
     ];
   }
   const head: MenuItem[] =

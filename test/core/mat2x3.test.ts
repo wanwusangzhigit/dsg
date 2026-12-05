@@ -25,7 +25,7 @@ import { len, sub } from '../../src/core/geometry/vec2';
 import { P, expectErr, expectNear, expectVec, expectOk } from './helpers';
 
 /**
- * 2×3 仿射矩阵（agents.md 3.4「向量/矩阵」、8.4 的 matrix f64[6]）。
+ * 2×3 仿射矩阵（内部规范 3.4「向量/矩阵」、8.4 的 matrix f64[6]）。
  * 这里只测矩阵代数本身；几何像（弧端点顺序、退化判定）在 transform.test.ts。
  */
 

@@ -8,39 +8,187 @@
   </head>
   <body>
     <!--
-      参考布局（agents.md 4.5）：菜单栏 / 页面标签 / 图标栏 / 工具栏 / 画布 / 属性面板 + 对象列表 / 状态栏。
+      布局（参考原版几何画板）：菜单栏 / 页面标签 / 44px 工具图标条 / 画布 / 右侧颜色与属性栏 + 对象列表 / 状态栏。
+      右栏上半是「颜色与属性」：无选择时是页面属性，选中对象时是该对象的常规与样式；
+      右栏下半是已画出的图形列表，可见/锁定直接从列表里改。
       这一页只是**容器**：每个容器里放什么由 `src/ui/` 的数据模型决定，`chrome.ts` 负责画进去；
       这里一个按钮、一行属性都不写死，否则「菜单里有的面板里也有」就会变成两处各抄一遍。
 
       id 是 `src/shell/main.ts` 的 `shellDom()` 那份名字表，改一边必须改另一边。
-      两条分隔条上的 `data-resize` / `data-axis` 是给面板尺寸拖拽认路的（尺寸范围与钳位属 `ui/prefs.ts`，
-      不在这里——禁止事项 4：布局数值只住在布局层，交互与文档代码一个都不许提）。
     -->
     <div id="app">
       <header id="menubar" class="menubar" aria-label="菜单"></header>
       <nav id="tabbar" class="tabbar" aria-label="页面"></nav>
-      <nav id="rail" class="rail" aria-label="面板开关"></nav>
       <aside id="palette" class="tools" aria-label="工具"></aside>
-      <div id="split-tools" class="split split-v" data-resize="tools" data-axis="x" role="separator" aria-orientation="vertical" aria-label="工具栏宽度"></div>
       <main id="stage">
         <canvas id="board"></canvas>
+        <!-- 就地文字 / 公式：落点处的实时渲染浮层 + 贴边卡片（不再弹模态框） -->
+        <div id="text-ghost" class="text-ghost" hidden aria-hidden="true"></div>
+        <section id="textedit" class="textedit" hidden aria-label="文字与公式">
+          <div class="te-head">
+            <span class="te-title">文字与公式</span>
+            <span class="te-status math-status"></span>
+          </div>
+          <div class="te-preview math-preview" aria-live="polite"></div>
+          <textarea id="te-input" class="text-input te-input" rows="2" spellcheck="false" placeholder="输入文字；公式写成 \(a^2+b^2=c^2\)"></textarea>
+          <div class="te-foot">
+            <span class="te-hint">Ctrl+Enter 确认 · Esc 取消</span>
+            <button type="button" class="row-action" data-te="cancel">取消</button>
+            <button type="button" class="primary" data-te="ok">确定</button>
+          </div>
+        </section>
+        <!-- 符号底部栏：钉在画布左下角，不用记 LaTeX 语法 -->
+        <section id="symbolbar" class="symbolbar" hidden aria-label="符号"></section>
+        <!-- 新手教学：一张卡片，跟着提示在真画布上做 -->
+        <section id="tutorial" class="tutorial" hidden aria-label="新手教学"></section>
+        <!-- 演示模式的白板工具条（参考希沃白板）：选择 / 笔 / 橡皮 / 撤销，笔再点一下展开色板 -->
+        <div id="whiteboard" class="wb" hidden aria-label="白板工具">
+          <div id="wb-eraser" class="wb-panel wb-eraser" hidden>
+            <div class="wb-seg" role="group" aria-label="橡皮模式">
+              <button type="button" data-wb-erase="stroke" title="整笔擦除">整笔擦除</button>
+              <button type="button" data-wb-erase="pixel" title="像素擦除">像素擦除</button>
+            </div>
+            <button type="button" class="wb-clear" data-wb-clear>一键清屏</button>
+          </div>
+          <div id="wb-palette" class="wb-panel wb-palette" hidden>
+            <div class="wb-palette-title">色板</div>
+            <div class="wb-colors">
+              <button type="button" class="wb-color" data-wb-color="#f01414" style="--c:#f01414" title="红色" aria-label="红色"></button>
+              <button type="button" class="wb-color" data-wb-color="#111111" style="--c:#111111" title="黑色" aria-label="黑色"></button>
+              <button type="button" class="wb-color" data-wb-color="#f28c00" style="--c:#f28c00" title="橙色" aria-label="橙色"></button>
+              <button type="button" class="wb-color" data-wb-color="#ffc800" style="--c:#ffc800" title="黄色" aria-label="黄色"></button>
+              <button type="button" class="wb-color" data-wb-color="#3427b5" style="--c:#3427b5" title="靛蓝" aria-label="靛蓝"></button>
+              <button type="button" class="wb-color" data-wb-color="#2f6fd0" style="--c:#2f6fd0" title="蓝色" aria-label="蓝色"></button>
+              <button type="button" class="wb-color" data-wb-color="#37681f" style="--c:#37681f" title="深绿" aria-label="深绿"></button>
+              <button type="button" class="wb-color" data-wb-color="#63d45b" style="--c:#63d45b" title="浅绿" aria-label="浅绿"></button>
+              <button type="button" class="wb-color" data-wb-color="#ff00b8" style="--c:#ff00b8" title="洋红" aria-label="洋红"></button>
+              <button type="button" class="wb-color" data-wb-color="#4b9aa9" style="--c:#4b9aa9" title="青蓝" aria-label="青蓝"></button>
+              <button type="button" class="wb-color" data-wb-color="#977c68" style="--c:#977c68" title="棕色" aria-label="棕色"></button>
+              <button type="button" class="wb-color" data-wb-color="#ffffff" style="--c:#ffffff" title="白色" aria-label="白色"></button>
+            </div>
+            <div class="wb-widths" aria-label="笔迹粗细">
+              <button type="button" class="wb-width" data-wb-width="2" title="细"><span style="--d:5px"></span></button>
+              <button type="button" class="wb-width" data-wb-width="4" title="中"><span style="--d:10px"></span></button>
+              <button type="button" class="wb-width" data-wb-width="7" title="粗"><span style="--d:16px"></span></button>
+            </div>
+          </div>
+          <div class="wb-bar" role="toolbar" aria-label="白板工具">
+            <button type="button" class="wb-btn" data-wb="select" title="选择">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M6 3l12 8-5 1 3 6-2.5 1.2-3-6L6 17z" /></svg>
+              <span>选择</span>
+            </button>
+            <button type="button" class="wb-btn" data-wb="pen" title="笔">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 20l3.5-.8L20 6.7 17.3 4 4.8 16.5z" /><path d="M14.8 6.5l2.7 2.7" /></svg>
+              <span>笔</span>
+            </button>
+            <button type="button" class="wb-btn" data-wb="eraser" title="橡皮">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 17l-3-3 8-8 6 6-5 5z" /><path d="M4 19h16" /></svg>
+              <span>橡皮</span>
+            </button>
+            <button type="button" class="wb-btn" data-wb="text" title="文字（支持 LaTeX 公式）">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14" /><path d="M12 5v14" /><path d="M9 19h6" /></svg>
+              <span>文字</span>
+            </button>
+            <span class="wb-sep" aria-hidden="true"></span>
+            <button type="button" class="wb-btn" data-wb="undo" title="撤销">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 5L4 10l5 5" /><path d="M4 10h9a6 6 0 016 6" /></svg>
+              <span>撤销</span>
+            </button>
+            <span class="wb-sep wb-exit-sep" aria-hidden="true"></span>
+            <button type="button" class="wb-btn wb-exit" data-wb="exit" title="退出演示模式">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 4h6v16h-6" /><path d="M10 8l-4 4 4 4" /><path d="M6 12h9" /></svg>
+              <span>退出演示</span>
+            </button>
+          </div>
+        </div>
       </main>
-      <div id="split-dock" class="split split-v" data-resize="properties" data-axis="x" role="separator" aria-orientation="vertical" aria-label="面板宽度"></div>
-      <div class="dock">
-        <section id="props" class="panel" aria-label="属性面板"></section>
-        <div id="split-props" class="split split-h" data-resize="properties" data-axis="y" role="separator" aria-orientation="horizontal" aria-label="属性面板高度"></div>
-        <section id="objects" class="panel" aria-label="对象列表"></section>
-      </div>
+      <!-- 右栏分上下两块：上面是颜色与属性（原版右栏），下面是已画出的图形列表 -->
+      <aside id="side" class="side" aria-label="颜色与属性、对象列表">
+        <section id="props" class="props" aria-label="颜色与属性"></section>
+        <section id="objects" class="objects" aria-label="对象列表"></section>
+      </aside>
       <footer id="strip" class="strip">
         <span id="status"></span>
         <span id="notice" class="notice" role="status"></span>
         <span id="error" class="error" role="status"></span>
         <div id="meter" class="meter"></div>
       </footer>
-      <!-- 两个浮层：菜单弹出 / 右键菜单共用一个容器，对话框有自己的遮罩层。内容分别由 chrome.ts / dialogs.ts 填 -->
+      <!-- 两个浮层：菜单弹出 / 右键菜单 / 工具文件夹共用一个容器，对话框有自己的遮罩层 -->
       <div id="pop" class="pop" hidden></div>
       <div id="dialogs" class="layer" hidden></div>
     </div>
+    <!-- 欢迎页（参考 VS Code）：启动时覆盖在工作区上，选「新建 / 打开 / 恢复缓存 / 最近」后才进入画布 -->
+    <section id="welcome" class="welcome" hidden aria-label="欢迎">
+      <div class="welcome-inner">
+        <h1>几何画板</h1>
+        <p class="welcome-sub">动态几何 · 重制版</p>
+
+        <h2>开始</h2>
+        <div class="welcome-actions">
+          <button type="button" class="welcome-action" data-welcome="new">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M14 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8z" /><path d="M14 3v5h5" /><path d="M12 12v6M9 15h6" /></svg>
+            <span>新建文档</span>
+          </button>
+          <button type="button" class="welcome-action" data-welcome="problem">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="5" r="2.2" /><path d="M12 7.2 7 19" /><path d="M12 7.2 17 19" /><path d="M9.2 14h5.6" /></svg>
+            <span>新建作图题目<em class="welcome-meta">列出条件，自动画出满足条件的图形</em></span>
+          </button>
+          <button type="button" class="welcome-action" data-welcome="open">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 7a2 2 0 0 1 2-2h5l2 2h7a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" /><path d="M12 11v6M9 14h6" /></svg>
+            <span>打开 .dsg…</span>
+          </button>
+          <button type="button" class="welcome-action" id="welcome-draft" data-welcome="draft" hidden>
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 8v5l3 2" /><path d="M4 12a8 8 0 1 0 2.3-5.7L4 8" /><path d="M4 4v4h4" /></svg>
+            <span>恢复未保存的缓存<em class="welcome-meta"></em></span>
+          </button>
+        </div>
+        <p id="welcome-error" class="welcome-error" role="status"></p>
+
+        <h2>新手</h2>
+        <div class="welcome-actions">
+          <button type="button" class="welcome-action" data-welcome="tutorial">
+            <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l9 5-9 5-9-5z" /><path d="M5 11v5c0 1.7 3.1 3 7 3s7-1.3 7-3v-5" /><path d="M21 10v5" /></svg>
+            <span>新手教学<em class="welcome-meta">在画布上跟着做：画点 → 连线段 → 作圆 → 拖动 → 文字公式</em></span>
+          </button>
+        </div>
+        <p class="welcome-note">约 3 分钟，每一步要真的画出图形才放行；随时可从「帮助 › 新手教学」重看。</p>
+
+        <h2>最近</h2>
+        <div id="welcome-recent" class="welcome-recent"></div>
+        <button type="button" class="welcome-clear" data-welcome="clear" hidden>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16M9 7V5h6v2M7 7l1 13h8l1-13" /></svg>
+          <span>清空缓存</span>
+        </button>
+        <!-- 强制刷新：部署了新版本后，停在这个页面也能绕开浏览器缓存重新取代码 -->
+        <button type="button" class="welcome-clear welcome-refresh" data-welcome="refresh" title="清掉浏览器缓存并重新加载页面，获取最新代码">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7" /><path d="M20 4v7h-7" /></svg>
+          <span>强制刷新获取最新代码</span>
+        </button>
+      </div>
+      <input id="welcome-file" type="file" accept=".dsg,application/octet-stream" hidden />
+    </section>
+    <!-- 新建作图题目：结构化条件 → 自动构图。它是欢迎页的分支，不是工作区的一部分 -->
+    <section id="problem" class="problem" hidden role="dialog" aria-modal="true" aria-label="新建作图题目">
+      <div class="problem-card">
+        <header class="problem-head">
+          <div>
+            <h1>新建作图题目</h1>
+            <p>一条条列出条件，系统会自动画出一组满足条件的图形。</p>
+          </div>
+          <button type="button" class="problem-close" data-problem="close" aria-label="关闭">×</button>
+        </header>
+        <div id="problem-list" class="problem-list"></div>
+        <div class="problem-tools">
+          <button type="button" class="problem-add" data-problem="add">＋ 添加条件</button>
+          <button type="button" class="problem-example" data-problem="example">载入示例：正三角形内一点</button>
+        </div>
+        <p id="problem-error" class="problem-error" role="status"></p>
+        <footer class="problem-foot">
+          <span class="problem-hint">点用大写字母 A、B、C…；圆用小写字母 a、b…；线段写成 AB。</span>
+          <button type="button" class="problem-generate" data-problem="generate">生成图形</button>
+        </footer>
+      </div>
+    </section>
     <script type="module" src="/src/shell/main.ts"></script>
   </body>
 </html>

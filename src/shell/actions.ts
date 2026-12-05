@@ -60,6 +60,14 @@ export function applyAction(host: ShellHost, action: UiAction): void {
       host.refresh();
       return;
     }
+    case 'divisions':
+      host.setDivisions(action.n);
+      return;
+    case 'tutorial':
+      // 教学的每一步都在画布上做，开关本身只转交给外壳（卡片与对象计数都在 `tutorial.ts`）
+      if (action.op === 'start') host.startTutorial();
+      else host.stopTutorial();
+      return;
     case 'dialog':
       host.openDialog(action.which);
       return;
@@ -321,7 +329,13 @@ const FONT_BIT_LABELS: Record<keyof typeof FONT_FLAG, string> = { bold: '加粗'
 function applyObject(host: ShellHost, action: UiAction & { kind: 'object' }): void {
   const page = host.page;
   const ids = action.ids !== undefined && action.ids.length > 0 ? action.ids : [...page.selection];
-  if (ids.length === 0 && action.op !== 'select') {
+  // 对象列表删除后，隐藏对象在画布上点不到、也就选不中：没有选择时的「显示隐藏对象」
+  // 因此作用于**全部**隐藏对象，否则那些对象只剩撤销一条退路
+  const targets =
+    ids.length === 0 && action.op === 'visible' && action.on === true
+      ? page.items().filter((item) => !visibleOf(page, item.id)).map((item) => item.id)
+      : ids;
+  if (targets.length === 0 && action.op !== 'select') {
     host.notice('先选中对象，再改它的属性');
     return;
   }
@@ -337,8 +351,8 @@ function applyObject(host: ShellHost, action: UiAction & { kind: 'object' }): vo
       host.commit({ label: `删除 ${ids.length} 个对象`, roots: ids }, () => page.remove(ids));
       break;
     case 'visible': {
-      const on = resolveOn(action.on, ids, (id) => visibleOf(page, id));
-      host.commit({ label: on ? '显示对象' : '隐藏对象', ids }, () => page.setVisible(ids, on));
+      const on = resolveOn(action.on, targets, (id) => visibleOf(page, id));
+      host.commit({ label: on ? '显示对象' : '隐藏对象', ids: targets }, () => page.setVisible(targets, on));
       break;
     }
     case 'locked': {
@@ -485,8 +499,18 @@ function toNumber(value: number | string | null | undefined, fallback: number): 
 function applyMode(host: ShellHost, action: UiAction & { kind: 'mode' }): void {
   const page = host.page;
   switch (action.mode) {
-    case 'presentation':
-      host.setPresentation(action.on === undefined ? true : action.on === 'toggle' ? !host.presentation : action.on);
+    case 'presentation': {
+      const next = action.on === undefined ? true : action.on === 'toggle' ? !host.presentation : action.on;
+      // 退出演示要先把「演示期间的改动」交代清楚：交给外壳弹三选一
+      if (next) host.setPresentation(true);
+      else host.requestExitPresentation();
+      return;
+    }
+    case 'pen':
+    case 'eraser':
+    case 'text':
+    case 'select':
+      host.setBoardMode(action.mode);
       return;
     case 'snap':
       applySnap(host, 'enabled', action.on);

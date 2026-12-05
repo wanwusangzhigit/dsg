@@ -1,7 +1,7 @@
 import type { Vec2 } from './vec2';
 
 /**
- * 求值后的几何表示（区别于「构造定义」，见 agents.md 3.4）。
+ * 求值后的几何表示（区别于「构造定义」，见 内部规范 3.4）。
  * 构造定义 = 对象类型 + parents + params，求值结果 = 下面的 Geometry。
  */
 export type LineishKind = 'segment' | 'ray' | 'line' | 'vector';
@@ -50,6 +50,14 @@ export interface TextGeom {
   readonly kind: 'text';
   readonly anchor: Vec2;
   readonly text: string;
+}
+
+/** 自由笔迹：世界坐标的点集 + 线宽（世界单位）+ u32 RGBA 颜色 */
+export interface InkGeom {
+  readonly kind: 'ink';
+  readonly points: readonly Vec2[];
+  readonly color: number;
+  readonly width: number;
 }
 
 export interface ImageGeom {
@@ -113,6 +121,7 @@ export type Geometry =
   | ArcGeom
   | PolygonGeom
   | TextGeom
+  | InkGeom
   | ImageGeom
   | LocusGeom
   | IterationGeom
@@ -176,6 +185,11 @@ export function geometryEquals(x: Geometry | null, y: Geometry | null): boolean 
     case 'text': {
       const o = y as TextGeom;
       return x.text === o.text && x.anchor.x === o.anchor.x && x.anchor.y === o.anchor.y;
+    }
+    case 'ink': {
+      const o = y as InkGeom;
+      if (x.color !== o.color || x.width !== o.width || x.points.length !== o.points.length) return false;
+      return x.points.every((p, i) => p.x === o.points[i]!.x && p.y === o.points[i]!.y);
     }
     case 'button': {
       const o = y as ButtonGeom;

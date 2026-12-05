@@ -20,6 +20,13 @@ export interface DesktopBridge {
   savePrefs(raw: string): void;
   /** 2.17 的 PDF 导出：把当前窗口打印成 PDF 字节；取消或失败返回 null */
   printToPdf(): Promise<Uint8Array | null>;
+  /** 原生菜单 → 页内动作（`new-document` / `open` / `save` / `undo` / `presentation` …） */
+  onCommand?(cb: (command: string) => void): void;
+  /**
+   * 告诉桌面主进程「进入 / 退出演示」。主进程据此把窗口搬到选定的显示器并全屏，
+   * 退出时还原尺寸——这是浏览器做不到、也不需要知道的多显示器能力。
+   */
+  presentation?(on: boolean): void;
 }
 
 declare global {

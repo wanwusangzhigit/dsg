@@ -56,13 +56,15 @@ interface Log {
   presentation: boolean[];
   runs: number;
   refreshes: number;
+  divisions: number[];
+  tutorial: string[];
 }
 
 /** 假的 `ShellHost`：只记账，不画东西。文档那本账用的是真的 `Page`，所以断言读得到真实状态。
  *  撤销栈也是真的——`commit` 是文档修改的唯一登记处，把它换成假的那这些测试就只是在测假账本。
  *  M5-B 之后 `page` 不再是这个假宿主自己存的字段，而是 `doc.current` 的读出口（与真外壳同一条路） */
 function makeHost() {
-  const log: Log = { notices: [], dialogs: [], tools: [], prefsWrites: [], presentation: [], runs: 0, refreshes: 0 };
+  const log: Log = { notices: [], dialogs: [], tools: [], prefsWrites: [], presentation: [], runs: 0, refreshes: 0, divisions: [], tutorial: [] };
   const state = { prefs: defaultPrefs(), presentation: false };
   const history = new History();
   const doc = Document.blank({ size: { width: 800, height: 600 } });
@@ -91,10 +93,15 @@ function makeHost() {
     get presentation(): boolean {
       return state.presentation;
     },
+    divisions: 3,
+    setDivisions: (n: number) => {
+      log.divisions.push(n);
+    },
     run: (action: UiAction) => {
       log.runs += 1;
       applyAction(host, action);
     },
+    saved: () => undefined,
     commit: <R,>(plan: EditPlan<R>, mutate: () => R): R => {
       freezeAnim();
       return commit(host.page, history, { ...plan, run: mutate });
@@ -141,9 +148,25 @@ function makeHost() {
       state.presentation = on;
       log.presentation.push(on);
     },
+    // 真正的退出会先问「保存/不保存」；这份假宿主只记账，直接退出就够验证动作路由
+    requestExitPresentation: () => {
+      if (!state.presentation) return;
+      state.presentation = false;
+      log.presentation.push(false);
+    },
+    confirmExitPresentation: (choice: 'save' | 'discard' | 'cancel') => {
+      if (choice === 'cancel') return;
+      state.presentation = false;
+      log.presentation.push(false);
+    },
+    setBoardMode: () => undefined,
+    openTextDialog: () => undefined,
+    commitText: () => undefined,
+    startTutorial: () => log.tutorial.push('start'),
+    stopTutorial: () => log.tutorial.push('stop'),
     notice: (text: string) => log.notices.push(text),
     setTool: (toolId: string) => log.tools.push(toolId),
-    openDialog: (which: string, args?: { readonly ids?: readonly number[] }) =>
+    openDialog: (which: string, args?: { readonly ids?: readonly number[]; readonly point?: { x: number; y: number }; readonly id?: number; readonly text?: string }) =>
       log.dialogs.push({ which, ids: args?.ids }),
     refresh: () => {
       log.refreshes += 1;
@@ -193,6 +216,14 @@ describe('入口：tool 与 dialog 只做转发', () => {
     host.run({ kind: 'dialog', which: 'preferences' });
     host.run({ kind: 'object', op: 'label', ids, text: '' });
     expect(log.dialogs).toEqual([{ which: 'preferences', ids: undefined }, { which: 'label', ids }]);
+  });
+
+  it('等分份数交给 setDivisions，不碰文档', () => {
+    const { host, log } = makeHost();
+    const flags = host.page.flags;
+    host.run({ kind: 'divisions', n: 5 });
+    expect(log.divisions).toEqual([5]);
+    expect(host.page.flags).toBe(flags);
   });
 });
 

@@ -17,7 +17,7 @@ import { defaultExtras, type PayloadExtras } from './model';
 
 
 /**
- * 34 个已实现类型的 payload 编解码（agents.md 8.4 的字段表 + ARCHITECTURE 第 7 章的追加方案）。
+ * 34 个已实现类型的 payload 编解码（内部规范 8.4 的字段表 + ARCHITECTURE 第 7 章的追加方案）。
  *
  * 布局纪律，全场只有一条：**8.4 给过的字段一个都不动，本项目新增的一律排在尾部**。
  * 于是「8.4 既有字段读不出来」永远等于字节流损坏，而「尾部读不出来」永远等于旧文件，
@@ -119,6 +119,23 @@ export function encodePayload(w: ByteWriter, params: Params, extras: PayloadExtr
       w.u16Sat(params.value.branch);
       return;
     }
+    case ObjType.EQUAL_ANGLE_RAY: {
+      w.u16Sat(params.value.branch);
+      return;
+    }
+    case ObjType.TANGENT_LINE:
+    case ObjType.COMMON_TANGENT: {
+      w.u16Sat(params.value.branch);
+      return;
+    }
+    case ObjType.DIVIDE_POINT: {
+      w.u16Sat(params.value.n).u16Sat(params.value.k);
+      return;
+    }
+    case ObjType.DIVIDE_RAY: {
+      w.u16Sat(params.value.n).u16Sat(params.value.k).u16Sat(params.value.branch);
+      return;
+    }
     case ObjType.ARC_ON_CIRCLE: {
       w.f64(params.value.t0).f64(params.value.t1);
       return;
@@ -198,6 +215,19 @@ export function encodePayload(w: ByteWriter, params: Params, extras: PayloadExtr
       w.u32Sat(v.initialCount);
       return;
     }
+    case ObjType.TEXT: {
+      w.str(params.value.text);
+      w.f64(params.value.anchor.x).f64(params.value.anchor.y);
+      return;
+    }
+    case ObjType.INK: {
+      const v = params.value;
+      w.u32(v.points.length);
+      for (const p of v.points) w.f64(p.x).f64(p.y);
+      w.u32(v.color);
+      w.f64(v.width);
+      return;
+    }
     // 8.4 里 payload 为空的类型：MIDPOINT / PERP_FOOT / 线类 / 平行 / 垂线 / 圆 / 弧(3P) / 多边形与三种内部
     default:
       return;
@@ -241,6 +271,23 @@ export function decodePayload(r: ByteReader, type: ObjType, ctx: DecodeCtx): FRe
     case ObjType.ANGLE_BISECTOR: {
       // 尾部追加：8.4 的空 payload 文件读不到 branch 是合法情形（不是损坏），缺省 0
       const p: Params = { type, value: { branch: r.u16Or(0) } };
+      return done(r, p, extras);
+    }
+    case ObjType.EQUAL_ANGLE_RAY: {
+      const p: Params = { type, value: { branch: r.u16() } };
+      return done(r, p, extras);
+    }
+    case ObjType.TANGENT_LINE:
+    case ObjType.COMMON_TANGENT: {
+      const p: Params = { type, value: { branch: r.u16() } };
+      return done(r, p, extras);
+    }
+    case ObjType.DIVIDE_POINT: {
+      const p: Params = { type, value: { n: r.u16(), k: r.u16() } };
+      return done(r, p, extras);
+    }
+    case ObjType.DIVIDE_RAY: {
+      const p: Params = { type, value: { n: r.u16(), k: r.u16(), branch: r.u16() } };
       return done(r, p, extras);
     }
     case ObjType.ARC_ON_CIRCLE: {
@@ -353,8 +400,28 @@ export function decodePayload(r: ByteReader, type: ObjType, ctx: DecodeCtx): FRe
       const p: Params = { type, value: { depth, depthSource, initialCount } };
       return done(r, p, extras);
     }
+    case ObjType.TEXT: {
+      const text = r.str();
+      const anchor = readVec(r);
+      if (r.failed) return faultOf(r)!;
+      const p: Params = { type, value: { text, anchor } };
+      return done(r, p, extras);
+    }
+    case ObjType.INK: {
+      const len = r.u32();
+      if (r.failed) return faultOf(r)!;
+      if (len > (r.remaining - 12) / 16) return ferr('payload_overrun', { field: 'ink_points', len, remaining: r.remaining });
+      const points: Vec2[] = [];
+      for (let i = 0; i < len; i++) points.push({ x: r.f64(), y: r.f64() });
+      const color = r.u32();
+      const width = r.f64();
+      if (r.failed) return faultOf(r)!;
+      const p: Params = { type, value: { points, color, width } };
+      return done(r, p, extras);
+    }
     case ObjType.MIDPOINT:
     case ObjType.PERP_FOOT:
+    case ObjType.CUT_POINT:
     case ObjType.SYMMEDIAN_POINT:
     case ObjType.ISOGONAL_CONJUGATE:
     case ObjType.ORTHOCENTER:

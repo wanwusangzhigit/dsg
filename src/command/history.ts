@@ -1,5 +1,5 @@
 /**
- * 撤销栈（agents.md 2.16）。
+ * 撤销栈（内部规范 2.16）。
  *
  * 三条来自规范的话，逐条落在这里：
  * - **无限步数，受内存上限约束，超出时丢弃最早的** → `MAX_ENTRIES`，从栈底丢。
@@ -57,6 +57,11 @@ export class History {
     // 新的一步之后，「重做到未来」不再有资格存在（2.16 未写但显然：时间线在这一格分叉）
     this.redoStack.length = 0;
     if (this.undoStack.length > MAX_ENTRIES) this.undoStack.splice(0, this.undoStack.length - MAX_ENTRIES);
+  }
+
+  /** 丢弃重做栈：退出演示选「不保存」时，回滚后的那几步不应还能被重做回来 */
+  dropRedo(): void {
+    this.redoStack.length = 0;
   }
 
   undo(set: PageSet): HistoryStep | null {

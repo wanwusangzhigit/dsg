@@ -21,7 +21,7 @@ import { nextSlot, slotAccepts, type SlotKind } from '../../src/interaction/slot
 import { arc, circle, line, measure, P, point, poly, seg } from '../core/helpers';
 
 /**
- * 工具表自身的不变量（agents.md 5 的「工具是数据」到底成不成立，只有这张表能回答）。
+ * 工具表自身的不变量（内部规范 5 的「工具是数据」到底成不成立，只有这张表能回答）。
  *
  * `machine.test.ts` 测的是「机器收到点击以后干什么」，这里测的是「表写得对不对」：
  * 字段之间的蕴含关系（behavior ⇒ 签名与 arity 的形状、快捷键 ⇒ 唯一）、arity 的上界、
@@ -35,12 +35,13 @@ const filling = (id: number, g: Geometry): SlotFilling => ({ id, geometry: g });
 
 const inputOf = (
   filled: readonly SlotFilling[],
-  over: Partial<Pick<ToolInput, 'hover' | 'hoverGeometry' | 'hoverAcceptable' | 'nextSlot' | 'docs'>> = {}
+  over: Partial<Pick<ToolInput, 'hover' | 'hoverGeometry' | 'hoverAcceptable' | 'crossing' | 'nextSlot' | 'docs'>> = {}
 ): ToolInput => ({
   filled,
   hover: null,
   hoverGeometry: null,
   hoverAcceptable: false,
+  crossing: null,
   nextSlot: null,
   docs: DOCS,
   ...over
@@ -209,7 +210,13 @@ describe('arity 与 paramsFactory', () => {
 
   it('定长签名的工具：装满之前 arity 必须是 null（凑不齐就不许提交）', () => {
     for (const t of ALL_TOOLS.filter((x) => x.behavior === 'slots' && x.signature.at(-1)?.variadic !== true)) {
-      expect(t.arity!(fakeFilled(t.signature.length - 1)), t.id).toBeNull();
+      // 「定长」指开头连续必填的那一段；截取长度这种尾部可选的（线段两槽 / 两点三槽）不算定长
+      let required = 0;
+      for (const s of t.signature) {
+        if (s.optional === true) break;
+        required++;
+      }
+      expect(t.arity!(fakeFilled(required - 1)), t.id).toBeNull();
     }
   });
 
@@ -243,6 +250,34 @@ describe('arity 与 paramsFactory', () => {
     const other = length.paramsFactory(inputOf(one, { hover: P(9, 9), docs: { angleUnit: 'rad', decimals: 7 } }));
     expect(valueOf(other).decimals).toBe(7);
     expect(valueOf(other).anchor).toEqual(P(9, 9));
+  });
+
+  it('n 等分工具按 docs.divisions 一次交出 n−1 个对象（默认 3）', () => {
+    const segment = seg(A, B);
+    const line = tool('divide-segment');
+    expect(line.arity!([filling(1, point(A))])).toBeNull();
+    const three = line.emit!(inputOf([filling(1, segment)]), [1])!;
+    expect(three.map((s) => (s.params as { value: { k: number } }).value.k)).toEqual([1, 2]);
+    expect(three.every((s) => s.type === ObjType.DIVIDE_POINT && s.parents[0] === 1)).toBe(true);
+    const four = line.emit!(inputOf([filling(1, segment)], { docs: { ...DOCS, divisions: 4 } }), [1])!;
+    expect(four.map((s) => (s.params as { value: { n: number; k: number } }).value)).toEqual([
+      { n: 4, k: 1 },
+      { n: 4, k: 2 },
+      { n: 4, k: 3 }
+    ]);
+  });
+
+  it('角 n 等分同样按份数出 n−1 条射线，branch 由指针一侧决定', () => {
+    const angle = tool('divide-angle');
+    const filled = [filling(1, point(P(1, 0))), filling(2, point(P(0, 0))), filling(3, point(P(0, 1)))];
+    const specs = angle.emit!(inputOf(filled, { hover: P(0, 9), docs: { ...DOCS, divisions: 4 } }), [1, 2, 3])!;
+    expect(specs.map((s) => (s.params as { value: { n: number; k: number; branch: number } }).value)).toEqual([
+      { n: 4, k: 1, branch: 0 },
+      { n: 4, k: 2, branch: 0 },
+      { n: 4, k: 3, branch: 0 }
+    ]);
+    const below = angle.emit!(inputOf(filled, { hover: P(9, -9) }), [1, 2, 3])!;
+    expect((below[0]!.params as { value: { branch: number } }).value.branch).toBe(1);
   });
 
   it('三点角与弧的张角共用一个类型，靠 fullCircle 分开（0..π 与 0..2π）', () => {

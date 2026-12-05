@@ -21,6 +21,7 @@
  */
 
 import { commit, type EditPlan } from '../command/edit';
+import { desktopBridge } from './desktop';
 import { DragAnchor } from '../command/drag_anchor';
 import { History, type HistoryStep } from '../command/history';
 import { commitIntents } from '../command/intents';
@@ -49,10 +50,10 @@ import type { Hit, HitPriority } from '../render/hit';
 import { hitTest } from '../render/hit';
 import { TextCache } from '../render/text';
 import type { Viewport, ViewSize } from '../render/viewport';
-import { screenToWorld, worldToScreen } from '../render/viewport';
+import { centerOn, screenToWorld, worldToScreen } from '../render/viewport';
 import { key as keyInput, type KeyInput, type PointerButton, type PointerInput, type WheelInput } from '../interaction/events';
 import { ToolMachine } from '../interaction/machine';
-import { PENDING_ID, TOOL_BY_ID, toolOrThrow } from '../interaction/tools';
+import { DEFAULT_DIVISIONS, PENDING_ID, TOOL_BY_ID, clampDivisions, toolOrThrow } from '../interaction/tools';
 import type { Tool, ToolContext, ToolResult } from '../interaction/tool';
 import type { UiAction } from '../ui/action';
 import { actionForKey, type ContextClass } from '../ui/menu';
@@ -65,9 +66,12 @@ import { Dialogs } from './dialogs';
 import { gsbBytesOf, lastDownload, pngBytesOf, svgTextOf, type ExportFrame } from './exports';
 import type { ExportData, OpenResult, ShellHost } from './host';
 import { panelInputOf } from './panel_input';
+import { cssToRgba } from '../render/theme';
+import { InlineTextEditor } from './text_editor';
+import { Tutorial } from './tutorial';
 
 /**
- * 外壳挂上的全部节点。`ChromeDom` 那七个由 `chrome.ts` 填内容，剩下的归这里。
+ * 外壳挂上的全部节点。`ChromeDom` 那几个由 `chrome.ts` 填内容，剩下的归这里。
  * id 在 `web/index.html`，取齐由 `main.ts` 做——于是换布局只碰 html/css/main，状态机与文档不跟着改
  */
 export interface ShellDom extends ChromeDom {
@@ -78,6 +82,18 @@ export interface ShellDom extends ChromeDom {
   readonly notice: HTMLElement;
   /** 对话框的遮罩层：卡片本体由 `dialogs.ts` 往里放 */
   readonly dialogs: HTMLElement;
+  /** 演示模式的白板工具条（选择 / 笔 / 橡皮 / 撤销 + 色板） */
+  readonly whiteboard: HTMLElement;
+  /** 画布区域：就地编辑器、符号栏与教学卡片都绝对定位在它里面 */
+  readonly stage: HTMLElement;
+  /** 就地文字 / 公式编辑卡片 */
+  readonly textedit: HTMLElement;
+  /** 落点处的实时渲染浮层（透明、不吃事件） */
+  readonly textGhost: HTMLElement;
+  /** 左下角的符号底部栏（只在编辑文字时出现） */
+  readonly symbolbar: HTMLElement;
+  /** 新手教学卡片 */
+  readonly tutorial: HTMLElement;
 }
 
 export interface ShellOptions {
@@ -85,11 +101,22 @@ export interface ShellOptions {
   readonly prefs?: UiPrefs;
   /** 偏好的落盘（`prefs_store.ts`）。不传就是纯内存偏好：在 node 里驱动外壳时用的正是这条 */
   readonly persistPrefs?: (prefs: UiPrefs) => void;
+  /**
+   * 未保存缓存的三条出口（`draft_store.ts` 在浏览器里实现；node 里不传 = 不做缓存）。
+   * 外壳只负责「什么时候存」，存到哪儿、能不能存归调用者。
+   */
+  readonly draft?: {
+    save(name: string, bytes: Uint8Array): void;
+    clear(): void;
+    saved(name: string, bytes: Uint8Array): void;
+  };
 }
 
 /** 长按（4.3 的「长按等价于右键菜单」）的判定门限：毫秒与允许的手指抖动 */
 const LONG_PRESS_MS = 500;
 const LONG_PRESS_JITTER_PX = 10;
+/** 「一键清屏」第一步之后留给用户再点一次的时间：超时就退回普通状态，避免误以为已经清过 */
+const CLEAR_CONFIRM_MS = 4000;
 
 export class App implements ShellHost {
   /**
@@ -100,10 +127,46 @@ export class App implements ShellHost {
   prefs: UiPrefs;
   /** 演示模式是界面状态：不进 `.gsb`，也不进偏好（4.2 的那条分离） */
   presentation = false;
+  /** n 等分工具的份数（会话设置，默认 3）：对话框改它，`toolContext()` 再交给工具表 */
+  divisions = DEFAULT_DIVISIONS;
+  /** 进入演示模式前的相机与工具：退出时原样还回去，演示期间的等比放大不污染文档 */
+  private presentBase: { readonly pageId: number; readonly viewport: Viewport } | null = null;
+  private presentTool: string | null = null;
+  /**
+   * 演示期间的撤销检查点：进入演示时记下 `history` 深度。
+   * 退出选「不保存」就一路撤销回这里，把移动、文字与笔迹一起还原。
+   */
+  private presentCheckpoint: number | null = null;
+  /**
+   * 正在画的一笔（世界坐标）。落笔到抬笔之间只画这一笔的预览；
+   * 抬笔后它变成文档里的 INK 对象，于是撤销、保存、导出与切页都认得它。
+   */
+  private inkStroke: InkStroke | null = null;
+  private inkPointer: number | null = null;
+  /** 上一帧画面上有没有笔迹：最后一笔被撤销/擦掉时要强制重画一次，否则残影留在画布上 */
+  private inkPainted = false;
+  /** 白板工具：选择（只拖点）/ 笔 / 橡皮。与希沃白板同一档语义 */
+  private wbMode: WbMode = 'select';
+  private inkColor = '#f01414';
+  private inkWidth = 4;
+  private wbPaletteOpen = false;
+  /** 橡皮的两档：整笔擦除 / 像素擦除；展开层里还有「一键清屏」 */
+  private wbEraseMode: 'stroke' | 'pixel' = 'stroke';
+  private wbEraserOpen = false;
+  /** 「一键清屏」的两步确认：第一次点只换成「再点一次确认」，超时自动收回 */
+  private clearPending = false;
+  private clearTimer = 0;
+  /** 未保存缓存：防抖 800ms 写一次，写不进去由调用者安静吞掉 */
+  private readonly draft: ShellOptions['draft'];
+  private draftTimer = 0;
 
   /** 界面区的 DOM 归它（`main.ts` 拖分隔条时要拿得到） */
   readonly chrome: Chrome;
   private readonly dialogs: Dialogs;
+  /** 就地文字 / 公式编辑器（取代原来的模态对话框） */
+  private readonly textEditor: InlineTextEditor;
+  /** 新手教学：只认 `Page` 的对象增量，卡片在 `#tutorial` 里 */
+  private readonly tutorial: Tutorial;
   private readonly persist: (prefs: UiPrefs) => void;
   private machine: ToolMachine;
   /** 一条跨页的时间线（2.16）。命令对象由 `commit()` / `commitIntents()` 生成，这一层不直接造 */
@@ -147,6 +210,7 @@ export class App implements ShellHost {
     // 偏好必须在 Chrome 之前就位：菜单右侧的提示文字、面板的宽度都读它
     this.prefs = options.prefs ?? defaultPrefs();
     this.persist = options.persistPrefs ?? (() => undefined);
+    this.draft = options.draft;
     this.docRef = Document.blank({ size: cssSize(canvas), dpr: window.devicePixelRatio || 1 });
     this.machine = new ToolMachine(options.tool ?? toolOrThrow('select'));
     this.view = this.machine.reset(this.toolContext());
@@ -159,7 +223,19 @@ export class App implements ShellHost {
     });
     this.chrome = new Chrome(dom, this);
     this.dialogs = new Dialogs(this, dom.dialogs);
+    this.textEditor = new InlineTextEditor(dom.stage, dom.textedit, dom.textGhost, dom.symbolbar, {
+      locate: (point) => worldToScreen(this.page.viewport, point),
+      commitText: (point, text, id) => this.commitText(point, text, id),
+      notice: (text) => this.notice(text),
+      onOpenChange: () => this.syncWhiteboard()
+    });
+    this.tutorial = new Tutorial(dom.tutorial, dom.palette, {
+      page: () => this.page,
+      run: (action) => this.run(action),
+      notice: (text) => this.notice(text)
+    });
     this.wire();
+    this.wireWhiteboard();
     this.fitCanvas();
     this.sync();
   }
@@ -226,7 +302,7 @@ export class App implements ShellHost {
     this.frame = [];
     this.lastError = null;
     this.setNotice('');
-    if (name !== undefined) this.fileName = name.replace(/\.gsb$/i, '');
+    if (name !== undefined) this.fileName = name.replace(/\.dsg$/i, '');
     this.fitCanvas();
     this.pickTool(this.machine.currentTool);
 
@@ -255,6 +331,13 @@ export class App implements ShellHost {
   run(action: UiAction): void {
     // 每次动作先清提示：上一条「说明」在新的一次点击之后还留着，就变成误导
     this.setNotice('');
+    // 换工具 / 换模式等于「离开这次输入」：先把就地的文字收下，再执行动作
+    this.textEditor.commit();
+    // 演示模式只留两条路：拖点（状态机，不走这里）与书写（指针直落）。其余动作一律不落地
+    if (this.presentation && !presentationAllows(action)) {
+      this.setNotice('演示模式只允许拖动点和书写');
+      return;
+    }
     applyAction(this, action);
   }
 
@@ -353,10 +436,190 @@ export class App implements ShellHost {
     this.sync();
   }
 
+  /**
+   * 演示模式（F5 / 显示菜单）：菜单栏、工具栏、右栏与状态栏全部收起，
+   * 只留下「拖点」与「书写」两种操作，并按窗口**等比放大**画面（不拉伸像素）。
+   *
+   * 等比放大的实现：先记下进入前的相机，每次画布尺寸变化都按
+   * `min(新宽/旧宽, 新高/旧高)` 放大 scale、把原来的视口中心钉回新中心。
+   * 退出时把 scale/origin 原样还回去——演示是会话态，不改文档里的 VIEW。
+   */
   setPresentation(on: boolean): void {
+    if (on === this.presentation) return;
+    // 进/出演示会改掉整块网格：量画布尺寸前先把过渡关掉，否则 clientWidth/Height 量到的是过渡起点，
+    // backing store 与 CSS 从此对不上（浏览器会把位图拉着填满——这就是「图片变形」）。
+    const root = this.dom.root;
+    root.classList.add('no-motion');
+    if (on) {
+      // 演示里不该有教学卡片或就地编辑框：它们是编辑态的辅助物
+      this.textEditor.commit();
+      this.tutorial.stop();
+      const vp = this.page.viewport;
+      this.presentBase = { pageId: this.page.pageId, viewport: { ...vp, origin: { ...vp.origin }, size: { ...vp.size } } };
+      this.presentTool = this.machine.currentTool.id;
+      // 进入演示时记检查点：退出选「不保存」就撤销回这里
+      this.presentCheckpoint = this.history.depth;
+      this.wbMode = 'select';
+      this.wbPaletteOpen = false;
+      this.wbEraserOpen = false;
+      this.wbEraseMode = 'stroke';
+      root.classList.remove('drawing');
+      const select = TOOL_BY_ID.get('select');
+      if (select !== undefined && this.machine.currentTool.id !== 'select') this.pickTool(select);
+    } else {
+      this.finishInk();
+      this.inkPointer = null;
+      this.cancelClearPending();
+      this.wbPaletteOpen = false;
+      this.wbEraserOpen = false;
+      this.wbEraseMode = 'stroke';
+      this.wbMode = 'select';
+      this.presentCheckpoint = null;
+      root.classList.remove('drawing');
+    }
     this.presentation = on;
-    this.fitCanvas();
+    // 桌面端：让主进程把窗口搬到「演示显示器」并全屏（普通浏览器里没有 bridge，什么也不做）
+    desktopBridge()?.presentation?.(on);
+    // 先让类名落到布局上（`sync` 负责 applyLayout），再量尺寸；顺序反了就会量到旧的 696×616
     this.sync();
+    this.fitCanvas();
+    if (on) this.applyPresentationView();
+    else this.restorePresentationView();
+    this.invalidate();
+    window.setTimeout(() => root.classList.remove('no-motion'), 260);
+  }
+
+  /**
+   * 退出演示的唯一闸口（菜单、F5、Esc、白板「退出演示」都走这里）。
+   * 没有演示期间的文档改动就直接退出；有就先问「保存 / 不保存 / 取消」。
+   */
+  requestExitPresentation(): void {
+    if (!this.presentation) return;
+    // 可能还有一笔没抬起来的笔迹：先落成对象，免得它既没进检查点、也没进保存
+    this.finishInk();
+    const checkpoint = this.presentCheckpoint ?? this.history.depth;
+    if (this.history.depth <= checkpoint) {
+      this.setPresentation(false);
+      this.notice('已退出演示模式');
+      return;
+    }
+    this.dialogs.open('presentExit');
+  }
+
+  /** 三选一的落点。`cancel` 只关对话框（由对话框自己关），留在演示 */
+  confirmExitPresentation(choice: 'save' | 'discard' | 'cancel'): void {
+    if (!this.presentation || choice === 'cancel') return;
+    if (choice === 'discard') {
+      const checkpoint = this.presentCheckpoint ?? this.history.depth;
+      while (this.history.depth > checkpoint) {
+        if (this.history.undo(this.docRef) === null) break;
+      }
+      this.history.dropRedo();
+      this.notice('已撤销演示期间的改动');
+    }
+    this.setPresentation(false);
+    this.invalidate();
+    this.sync();
+  }
+
+  /**
+   * 白板工具（编辑与演示共用）。编辑模式里选画笔/文字会顺手切回「选择」工具，
+   * 免得下一次点击既落笔又想在画布上构造。选 select 则退出画笔。
+   */
+  setBoardMode(mode: 'select' | 'pen' | 'eraser' | 'text'): void {
+    this.finishInk();
+    this.cancelClearPending();
+    this.wbMode = mode;
+    this.wbPaletteOpen = false;
+    this.wbEraserOpen = false;
+    if (mode === 'select') {
+      this.wbEraseMode = 'stroke';
+    } else if (!this.presentation && this.machine.currentTool.id !== 'select') {
+      const select = TOOL_BY_ID.get('select');
+      // pickTool 会把画笔档收回 select；这里先站在 select 档上换工具，再落回目标档
+      if (select !== undefined) {
+        this.wbMode = 'select';
+        this.pickTool(select);
+        this.wbMode = mode;
+      }
+    }
+    this.dom.root.classList.toggle('drawing', mode !== 'select' && !this.presentation);
+    this.syncWhiteboard();
+    this.sync();
+    this.invalidate();
+  }
+
+  /** 点画布上的文字 → 就地编辑；点到空处 → 在该处新建。两种情况都不再弹模态框 */
+  openTextDialog(point: Vec2, id?: number): void {
+    this.chrome.closePop();
+    this.textEditor.open(point, id, id === undefined ? '' : this.textContentOf(id));
+  }
+
+  /** 新手教学：从首页「新手」板块或「帮助 › 新手教学」进来 */
+  startTutorial(): void {
+    this.textEditor.commit();
+    this.tutorial.start();
+  }
+
+  stopTutorial(): void {
+    this.tutorial.stop();
+  }
+
+  /** 就地编辑器确定后的落点：`id` 省略 = 新建，否则改那一条的正文（锚点不动） */
+  commitText(point: Vec2, text: string, id?: number): void {
+    if (id === undefined) {
+      this.commit({ label: '插入文字', roots: [] }, () => {
+        this.page.add({ type: ObjType.TEXT, value: { text, anchor: point } }, []);
+      });
+      this.notice('已插入文字');
+    } else {
+      const existing = this.page.items().find((it) => it.id === id);
+      const anchor = existing?.geometry?.kind === 'text' ? existing.geometry.anchor : point;
+      this.commit({ label: '修改文字', roots: [id] }, () => {
+        this.page.scene.setParams(id, ObjType.TEXT, { text, anchor });
+      });
+      this.notice('已修改文字');
+    }
+    this.invalidate();
+    this.sync();
+  }
+
+  /** 当前页里所有笔迹对象（擦除、清屏与撤销按钮都从这里取） */
+  private inkItems(): DrawItem[] {
+    return this.page.items().filter((it) => it.geometry?.kind === 'ink');
+  }
+
+  private textContentOf(id: number): string {
+    const item = this.page.items().find((it) => it.id === id);
+    return item?.geometry?.kind === 'text' ? item.geometry.text : '';
+  }
+
+
+  /** 画布尺寸变化时的等比取景：内容整体放大到能填满新的宽高比，中心不跑 */
+  private applyPresentationView(): void {
+    const base = this.presentBase;
+    if (!this.presentation || base === null || this.page.pageId !== base.pageId) return;
+    const vp = this.page.viewport;
+    const factor = Math.min(vp.size.width / base.viewport.size.width, vp.size.height / base.viewport.size.height);
+    if (!Number.isFinite(factor) || factor <= 0) return;
+    const center = screenToWorld(base.viewport, { x: base.viewport.size.width / 2, y: base.viewport.size.height / 2 });
+    this.page.setViewport(centerOn({ ...vp, scale: base.viewport.scale * factor }, center));
+    this.invalidate();
+  }
+
+  private restorePresentationView(): void {
+    const base = this.presentBase;
+    this.presentBase = null;
+    if (base !== null) {
+      const page = this.docRef.pages().find((p) => p.pageId === base.pageId);
+      if (page !== undefined) page.setViewport({ ...page.viewport, scale: base.viewport.scale, origin: { ...base.viewport.origin } });
+    }
+    const back = this.presentTool;
+    this.presentTool = null;
+    if (back !== null && back !== this.machine.currentTool.id) {
+      const tool = TOOL_BY_ID.get(back);
+      if (tool !== undefined) this.pickTool(tool);
+    }
   }
 
   notice(text: string): void {
@@ -369,6 +632,13 @@ export class App implements ShellHost {
     // 菜单项写错 id 是开发期的错，不该在用户面前变成「按了没反应」：报出来并留在原工具
     if (tool === undefined) this.notice(`没有 id 为「${toolId}」的工具`);
     else this.pickTool(tool);
+  }
+
+  /** 对话框确认的份数：夹回 [2,20]，下一次构造立即按新值出对象 */
+  setDivisions(n: number): void {
+    this.divisions = clampDivisions(n);
+    this.notice(`等分份数 = ${this.divisions}`);
+    this.refresh();
   }
 
   openDialog(which: string, args?: { readonly ids?: readonly number[] }): void {
@@ -482,14 +752,57 @@ export class App implements ShellHost {
       hoverId: this.view.hoverId,
       preview: this.previewState(this.view)
     });
-    if (sameDisplayFrame(ops, this.frame)) {
+    // 正在画的一笔不在显示列表里（抬笔后才成为对象），所以有笔迹时不能走「显示列表没变就不重画」那条捷径。
+    // 「上一帧有、这一帧没有」也要重画一次：否则抬笔/擦除后位图上的残影没有人去清
+    const inked = this.inkStroke !== null;
+    if (!inked && !this.inkPainted && sameDisplayFrame(ops, this.frame)) {
       this.paintStatus();
       return;
     }
     this.frame = ops;
     const vp = this.page.viewport;
     executeDrawOps(this.ctx2d, ops, { dpr: vp.dpr, widthPx: vp.size.width, heightPx: vp.size.height });
+    this.inkPainted = inked;
+    this.paintInk();
     this.paintStatus();
+  }
+
+  /** 落笔到抬笔之间的预览：世界坐标换算到屏幕后直接画；抬笔即成为文档里的 INK 对象 */
+  private paintInk(): void {
+    if (this.inkStroke === null) return;
+    const ctx = this.ctx2d;
+    const vp = this.page.viewport;
+    ctx.save();
+    ctx.setTransform(vp.dpr, 0, 0, vp.dpr, 0, 0);
+    ctx.lineCap = 'round';
+    ctx.lineJoin = 'round';
+    ctx.setLineDash([]);
+    const stroke = this.inkStroke;
+    const firstPoint = stroke.points[0];
+    if (firstPoint === undefined) {
+      ctx.restore();
+      return;
+    }
+    const first = worldToScreen(vp, firstPoint);
+    ctx.strokeStyle = stroke.color;
+    ctx.fillStyle = stroke.color;
+    ctx.lineWidth = stroke.width;
+    if (stroke.points.length === 1) {
+      // 轻点一下留一个圆点，否则「点一下没反应」比画错更让人怀疑笔坏了
+      ctx.beginPath();
+      ctx.arc(first.x, first.y, stroke.width / 2, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.restore();
+      return;
+    }
+    ctx.beginPath();
+    ctx.moveTo(first.x, first.y);
+    for (let i = 1; i < stroke.points.length; i++) {
+      const point = worldToScreen(vp, stroke.points[i]!);
+      ctx.lineTo(point.x, point.y);
+    }
+    ctx.stroke();
+    ctx.restore();
   }
 
   private selectionState(): SelectionState | null {
@@ -533,8 +846,47 @@ export class App implements ShellHost {
   private sync(): void {
     this.syncToolId();
     this.chrome.sync();
+    this.syncWhiteboard();
     this.dialogs.refresh();
+    // 就地编辑器按世界锚点重新定位；教学按对象增量判断这一关过没过
+    this.textEditor.reposition();
+    this.tutorial.update();
     this.paintStatus();
+    this.scheduleDraft();
+  }
+
+  /**
+   * 未保存缓存：内容每变一次就重置 800ms 的闹钟，停下来才序列化一份。
+   * 空文档不写草稿（否则第一次打开就会看到「恢复 0 个对象」），并顺手清掉上一份。
+   */
+  private scheduleDraft(): void {
+    if (this.draft === undefined) return;
+    window.clearTimeout(this.draftTimer);
+    this.draftTimer = window.setTimeout(() => {
+      this.draftTimer = 0;
+      try {
+        // 空文档不写也不清：欢迎页刚打开时后面就是一张白纸，此时把草稿清掉，
+        // 等于用户还没来得及点「恢复」就先被删了。显式的「新建」会自己清（见 main.ts）
+        if (this.page.items().length === 0) return;
+        this.draft?.save(this.fileName, gsbBytesOf(this.docRef));
+      } catch {
+        /* 序列化或存储失败（配额满 / 隐私模式）：缓存不是产品路径，不打断编辑 */
+      }
+    }, 800);
+  }
+
+  /** 显式保存落盘：记「最近」、清草稿。由对话框在下载成功后调用 */
+  saved(name: string, bytes: Uint8Array): void {
+    window.clearTimeout(this.draftTimer);
+    this.draftTimer = 0;
+    this.fileName = name;
+    this.draft?.saved(name, bytes);
+  }
+
+  /** 欢迎页的「新建文档」：换回空白页并把下载名复位 */
+  newDocument(): void {
+    this.fileName = '未命名';
+    this.resetPage();
   }
 
   /** 当前工具 id 写在 root 的 data 上：`Chrome` 要高亮它，而 `ShellHost` 故意不暴露 `ToolMachine` */
@@ -553,7 +905,7 @@ export class App implements ShellHost {
       snap: this.page.snapOptions(),
       selection: this.page.selection,
       spaceDown: this.spaceDown,
-      docs: this.page.toolDocs()
+      docs: { ...this.page.toolDocs(), divisions: this.divisions }
     };
   }
 
@@ -569,6 +921,15 @@ export class App implements ShellHost {
     window.addEventListener('keydown', (e) => this.onKey(e));
     window.addEventListener('keyup', (e) => this.onKeyUp(e));
     window.addEventListener('resize', () => this.fitCanvas());
+    // 区带收放（尤其进/出演示模式）会以 180ms 过渡改变 #stage 的尺寸；只听 window.resize 是在过渡起点量的，
+    // 画布 CSS 随后继续变高，而 backing store 不变 —— 浏览器会把位图竖着拉长（就是「图片变形」）。
+    // ResizeObserver 让 backing store 跟着每一帧的 CSS 尺寸走，过渡结束自然对齐。
+    if (typeof ResizeObserver !== 'undefined') {
+      new ResizeObserver(() => {
+        this.fitCanvas();
+        this.applyPresentationView();
+      }).observe(canvas);
+    }
   }
 
   /** 画布内 CSS 像素：状态机与命中测试认的单位（7.1 的屏幕坐标就是它）。wheel 与 pointer 都带这一对 */
@@ -592,9 +953,51 @@ export class App implements ShellHost {
     this.lastPointer = p;
     this.chrome.closePop();
     this.setNotice('');
-    // 右键不进状态机：`handleDown` 明确把非左键留给外壳（4.3 的上下文菜单归界面层管）
+    // 就地编辑时点到画布别处 = 收下这次输入；这一下不再当工具点击（与输入框失焦同一个语义）
+    if (this.textEditor.isOpen) {
+      this.textEditor.commit();
+      return;
+    }
+    // 右键不进状态机：`handleDown` 明确把非左键留给外壳（4.3 的上下文菜单归界面层管）。
+    // 演示模式没有菜单可开，右键直接吞掉
     if (buttonOf(e) === 'right') {
-      this.openContextMenu(p, e.clientX, e.clientY);
+      if (!this.presentation) this.openContextMenu(p, e.clientX, e.clientY);
+      return;
+    }
+    // 白板工具：演示模式一律走这条；编辑模式只在选了画笔/橡皮/文字时走这条
+    if (this.presentation || this.wbMode !== 'select') {
+      if (this.wbMode === 'text') {
+        this.wbPaletteOpen = false;
+        this.wbEraserOpen = false;
+        this.syncWhiteboard();
+        this.clearLongPress();
+        this.release(e);
+        const world = screenToWorld(this.page.viewport, p);
+        const hit = hitTest(this.page.viewport, this.page.targets(this.text), p);
+        const item = hit === null ? undefined : this.page.items().find((it) => it.id === hit.id);
+        if (item !== undefined && item.geometry?.kind === 'text') this.openTextDialog(item.geometry.anchor, item.id);
+        else this.openTextDialog(world);
+        return;
+      }
+      if (this.touches.size > 0 || this.inkPointer !== null) return;
+      this.touches.set(e.pointerId, p);
+      this.wbPaletteOpen = false;
+      this.wbEraserOpen = false;
+      this.syncWhiteboard();
+      if (this.wbMode === 'eraser') {
+        this.inkPointer = e.pointerId;
+        this.eraseByMode(p);
+        return;
+      }
+      if (this.wbMode === 'pen') {
+        this.inkPointer = e.pointerId;
+        this.inkStroke = { color: this.inkColor, width: this.inkWidth, points: [screenToWorld(this.page.viewport, p)] };
+        this.invalidate();
+        return;
+      }
+      // 演示模式的选择档：只有落在点上才拖得动
+      if (this.presentation && !this.isPointHit(p)) return;
+      this.dispatch('down', p, buttonOf(e), modifiers(e));
       return;
     }
     if (e.pointerType === 'touch') {
@@ -612,6 +1015,28 @@ export class App implements ShellHost {
     const p = this.at(e);
     this.lastPointer = p;
     this.chrome.setPointer(pointerText(this.page.viewport, p));
+    if (this.inkPointer !== null && e.pointerId === this.inkPointer && this.wbMode === 'eraser') {
+      this.eraseByMode(p);
+      return;
+    }
+    if (this.inkStroke !== null) {
+      if (e.pointerId === this.inkPointer) {
+        const vp = this.page.viewport;
+        const world = screenToWorld(vp, p);
+        const points = this.inkStroke.points;
+        const last = points[points.length - 1]!;
+        // 1px 以下不落点：触控笔的抖动会在一条短线上塞进几百个几乎重合的点（比较的是屏幕距离）
+        if (Math.hypot(world.x - last.x, world.y - last.y) * vp.scale >= 1) {
+          points.push(world);
+          this.invalidate();
+        }
+      }
+      return;
+    }
+    if (this.presentation || this.wbMode !== 'select') {
+      if (this.touches.has(e.pointerId)) this.dispatch('move', p, 'none', modifiers(e));
+      return;
+    }
     if (e.pointerType === 'touch' && this.touches.has(e.pointerId)) {
       this.touches.set(e.pointerId, p);
       if (this.touches.size === 2) {
@@ -627,10 +1052,295 @@ export class App implements ShellHost {
 
   private onPointerUp(e: PointerEvent): void {
     this.touches.delete(e.pointerId);
+    if (this.inkStroke !== null) {
+      this.finishInk();
+      this.release(e);
+      return;
+    }
+    if (this.inkPointer !== null) {
+      this.inkPointer = null;
+      this.release(e);
+      this.syncWhiteboard();
+      return;
+    }
+    if (this.presentation || this.wbMode !== 'select') {
+      if (this.wbMode === 'text') {
+        this.clearLongPress();
+        this.release(e);
+        return;
+      }
+      if (this.touches.size < 2) this.pinch = null;
+      this.clearLongPress();
+      this.release(e);
+      this.dispatch('up', this.at(e), 'none', modifiers(e));
+      return;
+    }
     if (this.touches.size < 2) this.pinch = null;
     this.clearLongPress();
     this.release(e);
     this.dispatch('up', this.at(e), 'none', modifiers(e));
+  }
+
+  /** 收笔：把当前笔画写成文档里的 INK 对象（可撤销、可保存、可导出） */
+  private finishInk(): void {
+    const stroke = this.inkStroke;
+    this.inkStroke = null;
+    this.inkPointer = null;
+    if (stroke !== null && stroke.points.length > 0) {
+      const vp = this.page.viewport;
+      const width = Math.max(0.5, stroke.width) / Math.max(1e-6, vp.scale);
+      const color = cssToRgba(stroke.color);
+      const points = [...stroke.points];
+      this.commit({ label: '书写', roots: [] }, () => {
+        this.page.add({ type: ObjType.INK, value: { points, color, width } }, []);
+      });
+    }
+    this.invalidate();
+    this.syncWhiteboard();
+  }
+
+  /** 橡皮分两档：整笔擦除（碰到就整条没）与像素擦除（只挖掉经过的那一段，笔画断成两截） */
+  private eraseByMode(p: Vec2): void {
+    if (this.wbEraseMode === 'pixel') this.erasePixelsAt(p);
+    else this.eraseStrokeAt(p);
+  }
+
+  /** 整笔擦除：删除命中的 INK 对象，走撤销栈 */
+  private eraseStrokeAt(p: Vec2): void {
+    const vp = this.page.viewport;
+    const world = screenToWorld(vp, p);
+    const radius = 12 / Math.max(1e-6, vp.scale);
+    const ids = this.inkItems()
+      .filter((it) => {
+        const g = it.geometry;
+        return g !== null && g.kind === 'ink' && g.points.some((q) => Math.hypot(q.x - world.x, q.y - world.y) <= radius);
+      })
+      .map((it) => it.id);
+    if (ids.length === 0) return;
+    this.commit({ label: '擦除笔迹', roots: ids }, () => this.page.remove(ids));
+    this.invalidate();
+    this.syncWhiteboard();
+    this.sync();
+  }
+
+  /**
+   * 像素擦除：把一条笔迹在橡皮圆内挖掉，剩下的连续段各自成为一条新笔迹。
+   * 断成两截正是这一档的意义——整笔擦除做不到「只擦掉中间那一点」。
+   */
+  private erasePixelsAt(p: Vec2, radiusPx = 10): void {
+    const vp = this.page.viewport;
+    const world = screenToWorld(vp, p);
+    const radius = radiusPx / Math.max(1e-6, vp.scale);
+    const hits = this.inkItems().filter((it) => {
+      const g = it.geometry;
+      return g !== null && g.kind === 'ink' && g.points.some((q) => Math.hypot(q.x - world.x, q.y - world.y) <= radius);
+    });
+    if (hits.length === 0) return;
+    const ids = hits.map((it) => it.id);
+    const pieces: { points: Vec2[]; color: number; width: number }[] = [];
+    for (const it of hits) {
+      const g = it.geometry;
+      if (g === null || g.kind !== 'ink') continue;
+      let run: Vec2[] = [];
+      for (const q of g.points) {
+        if (Math.hypot(q.x - world.x, q.y - world.y) <= radius) {
+          if (run.length > 0) {
+            pieces.push({ points: run, color: g.color, width: g.width });
+            run = [];
+          }
+        } else {
+          run.push(q);
+        }
+      }
+      if (run.length > 0) pieces.push({ points: run, color: g.color, width: g.width });
+    }
+    this.commit({ label: '擦除笔迹', roots: ids }, () => {
+      this.page.remove(ids);
+      for (const piece of pieces) this.page.add({ type: ObjType.INK, value: piece }, []);
+    });
+    this.invalidate();
+    this.syncWhiteboard();
+    this.sync();
+  }
+
+  /** 一键清屏：删掉当前页的全部笔迹对象（走撤销栈，不碰图形与文字） */
+  private clearInk(): void {
+    this.cancelClearPending();
+    this.finishInk();
+    const ids = this.inkItems().map((it) => it.id);
+    if (ids.length === 0) return;
+    this.commit({ label: '清空笔迹', roots: ids }, () => this.page.remove(ids));
+    this.notice('已清空笔迹');
+    this.invalidate();
+    this.syncWhiteboard();
+    this.sync();
+  }
+
+  /** 收回「再点一次确认」：切工具、退出演示或超时都走这条 */
+  private cancelClearPending(): void {
+    if (this.clearTimer !== 0) {
+      window.clearTimeout(this.clearTimer);
+      this.clearTimer = 0;
+    }
+    this.clearPending = false;
+  }
+
+  /**
+   * 「一键清屏」是破坏性动作，不直接执行：第一次点只进入确认态（按钮变成「再点一次确认」），
+   * 4 秒内再点一次才真的清空。切到别的档位或超时都会把确认态收回。
+   */
+  private requestClearInk(): void {
+    this.finishInk();
+    if (this.inkItems().length === 0) return;
+    if (this.clearPending) {
+      this.clearInk();
+      return;
+    }
+    this.clearPending = true;
+    if (this.clearTimer !== 0) window.clearTimeout(this.clearTimer);
+    this.clearTimer = window.setTimeout(() => {
+      this.clearTimer = 0;
+      this.clearPending = false;
+      this.syncWhiteboard();
+    }, CLEAR_CONFIRM_MS);
+    this.syncWhiteboard();
+  }
+
+  /** 撤销白板上刚才那一步（笔迹/文字/移动都在同一条文档时间线上） */
+  private undoInk(): void {
+    this.cancelClearPending();
+    this.finishInk();
+    if (this.presentation && this.presentCheckpoint !== null && this.history.depth <= this.presentCheckpoint) {
+      this.notice('没有演示期间可撤销的改动');
+      return;
+    }
+    const step = this.undo();
+    this.notice(step === null ? '没有可撤销的一步' : `已撤销：${step.label}`);
+    this.invalidate();
+    this.syncWhiteboard();
+    this.sync();
+  }
+
+  /** 白板按钮：选择 / 笔 / 橡皮 / 撤销。笔再点一下展开或收起色板 */
+  private wireWhiteboard(): void {
+    const wb = this.dom.whiteboard;
+    for (const btn of Array.from(wb.querySelectorAll<HTMLButtonElement>('[data-wb]'))) {
+      btn.addEventListener('click', () => {
+        this.cancelClearPending();
+        const name = btn.dataset['wb'];
+        if (name === 'select') {
+          this.wbMode = 'select';
+          this.wbPaletteOpen = false;
+          this.wbEraserOpen = false;
+          if (!this.presentation) this.dom.root.classList.remove('drawing');
+        } else if (name === 'pen') {
+          if (this.wbMode === 'pen') this.wbPaletteOpen = !this.wbPaletteOpen;
+          else {
+            this.wbMode = 'pen';
+            this.wbPaletteOpen = true;
+          }
+          this.wbEraserOpen = false;
+        } else if (name === 'eraser') {
+          if (this.wbMode === 'eraser') this.wbEraserOpen = !this.wbEraserOpen;
+          else {
+            this.wbMode = 'eraser';
+            this.wbEraserOpen = true;
+          }
+          this.wbPaletteOpen = false;
+        } else if (name === 'text') {
+          this.wbMode = 'text';
+          this.wbPaletteOpen = false;
+          this.wbEraserOpen = false;
+        } else if (name === 'undo') {
+          this.undoInk();
+        } else if (name === 'exit') {
+          this.requestExitPresentation();
+        }
+        this.syncWhiteboard();
+      });
+    }
+    for (const option of Array.from(wb.querySelectorAll<HTMLButtonElement>('[data-wb-erase]'))) {
+      option.addEventListener('click', () => {
+        this.cancelClearPending();
+        const mode = option.dataset['wbErase'];
+        if (mode === 'stroke' || mode === 'pixel') this.wbEraseMode = mode;
+        this.syncWhiteboard();
+      });
+    }
+    const clear = wb.querySelector<HTMLButtonElement>('[data-wb-clear]');
+    if (clear !== null) clear.addEventListener('click', () => this.requestClearInk());
+    for (const swatch of Array.from(wb.querySelectorAll<HTMLButtonElement>('[data-wb-color]'))) {
+      swatch.addEventListener('click', () => {
+        this.inkColor = swatch.dataset['wbColor'] ?? this.inkColor;
+        this.syncWhiteboard();
+      });
+    }
+    for (const width of Array.from(wb.querySelectorAll<HTMLButtonElement>('[data-wb-width]'))) {
+      width.addEventListener('click', () => {
+        const value = Number(width.dataset['wbWidth']);
+        if (Number.isFinite(value) && value > 0) this.inkWidth = value;
+        this.syncWhiteboard();
+      });
+    }
+  }
+
+  /**
+   * 白板工具条的显隐与选中态。演示模式常驻；编辑模式只在画笔/橡皮/文字档出现。
+   * 色板只在「笔」档且用户要求时展开；「一键清屏」与撤销按文档里的笔迹条数与历史深度置灰。
+   */
+  private syncWhiteboard(): void {
+    const wb = this.dom.whiteboard;
+    // 就地输入时把底部让给符号栏：白板条在文字模式下也在底部，两者会抢同一块地方
+    const editing = this.textEditor !== undefined && this.textEditor.isOpen;
+    const active = !editing && (this.presentation || this.wbMode !== 'select');
+    wb.hidden = !active;
+    this.dom.root.dataset['board'] = this.wbMode;
+    if (!active) {
+      this.wbPaletteOpen = false;
+      this.wbEraserOpen = false;
+    }
+    const palette = wb.querySelector<HTMLElement>('#wb-palette');
+    if (palette !== null) palette.hidden = !(this.wbPaletteOpen && this.wbMode === 'pen');
+    const eraser = wb.querySelector<HTMLElement>('#wb-eraser');
+    if (eraser !== null) eraser.hidden = !(this.wbEraserOpen && this.wbMode === 'eraser');
+    for (const option of Array.from(wb.querySelectorAll<HTMLButtonElement>('[data-wb-erase]'))) {
+      option.setAttribute('aria-pressed', String(option.dataset['wbErase'] === this.wbEraseMode));
+    }
+    const inkCount = this.inkItems().length;
+    const clear = wb.querySelector<HTMLButtonElement>('[data-wb-clear]');
+    if (clear !== null) {
+      // 笔迹被别的路径清空（撤销、擦除）时确认态就失去了对象，顺手收回
+      if (inkCount === 0 && this.clearPending) this.cancelClearPending();
+      clear.disabled = inkCount === 0;
+      clear.classList.toggle('is-confirming', this.clearPending);
+      clear.textContent = this.clearPending ? '再点一次确认清屏' : '一键清屏';
+    }
+    const canUndo = this.presentation
+      ? this.history.depth > (this.presentCheckpoint ?? 0)
+      : this.history.canUndo;
+    for (const btn of Array.from(wb.querySelectorAll<HTMLButtonElement>('[data-wb]'))) {
+      const name = btn.dataset['wb'];
+      if (name === 'undo') {
+        btn.disabled = !canUndo;
+        btn.setAttribute('aria-pressed', 'false');
+        continue;
+      }
+      btn.setAttribute('aria-pressed', String(name === this.wbMode));
+    }
+    for (const swatch of Array.from(wb.querySelectorAll<HTMLButtonElement>('[data-wb-color]'))) {
+      swatch.setAttribute('aria-pressed', String(swatch.dataset['wbColor'] === this.inkColor));
+    }
+    for (const width of Array.from(wb.querySelectorAll<HTMLButtonElement>('[data-wb-width]'))) {
+      width.setAttribute('aria-pressed', String(Number(width.dataset['wbWidth']) === this.inkWidth));
+    }
+  }
+
+  /** 落点是不是一个「点」对象（自由点、路径上的点、中点、交点都算）：演示模式只有它们可拖 */
+  private isPointHit(p: Vec2): boolean {
+    const hit = hitTest(this.page.viewport, this.page.targets(this.text), p);
+    if (hit === null) return false;
+    const item = this.page.items().find((it) => it.id === hit.id);
+    return item !== undefined && item.geometry !== null && item.geometry.kind === 'point';
   }
 
   /** 指针离开画布：预览、吸附十字与描边该消失，否则它们会钉在边缘上（4.3） */
@@ -671,6 +1381,8 @@ export class App implements ShellHost {
 
   private onWheel(e: WheelEvent): void {
     e.preventDefault();
+    // 演示模式不做缩放/平移：只允许拖点与书写，否则「等比例放大」的取景会被滚轮改掉
+    if (this.presentation) return;
     const p = this.at(e);
     const mods = modifiers(e);
     // 4.3 的双指：触控板捏合在 DOM 里就是 ctrlKey 的 wheel；两指拖动是不带 ctrl 的 wheel。
@@ -682,6 +1394,7 @@ export class App implements ShellHost {
     // 滚轮只动视口：对象一个都没变，重表面板是纯浪费；但缩放读数得跟着改（4.5 的状态栏）
     this.accept(this.machine.onWheel(this.toolContext(), input), false);
     this.chrome.refreshReadout();
+    this.textEditor.reposition();
   }
 
   /** 双指手势折成一条 wheel：倍率 = 两指距离比，平移 = 中点位移（4.3 要求的正是这两个数） */
@@ -720,6 +1433,11 @@ export class App implements ShellHost {
       this.escape(e);
       return;
     }
+    // 演示模式只留退出（Esc / F5）与书写：Enter 收构造、Space 临时抓手都不该在这一档生效
+    if (this.presentation && e.key !== 'F5') {
+      if (e.key === ' ' || e.key === 'Enter') e.preventDefault();
+      return;
+    }
     if (e.key === 'Enter') {
       // 对话框与输入框里的 Enter 归它们自己（标签编辑的「确定」就长在对话框里）
       if (this.dialogs.isOpen || isTextEntry(e)) return;
@@ -745,6 +1463,11 @@ export class App implements ShellHost {
    * 用户看不出自己失去了什么，那比多按一次 Esc 更糟。
    */
   private escape(e: KeyboardEvent): void {
+    // 就地编辑器排在最前：Esc 在它里面只表示「放弃这次输入」
+    if (this.textEditor.isOpen) {
+      this.textEditor.cancel();
+      return;
+    }
     if (!this.dom.pop.hidden) {
       this.chrome.closePop();
       return;
@@ -781,7 +1504,11 @@ export class App implements ShellHost {
     for (const [action, bind] of Object.entries(this.prefs.shortcuts)) {
       if (bind === '' || normalizeKeys(bind) !== combo) continue;
       const found = actionForKey(action);
-      if (found !== null) return found;
+      if (found === null) continue;
+      // 菜单里「进入 / 退出演示」是两条显式动作，但 F5 这类全局键必须是切换：
+      // 只绑其中一条的话，进了演示再按 F5 就变成「再进一次」，退不出来
+      if (found.kind === 'mode' && found.mode === 'presentation') return { ...found, on: 'toggle' };
+      return found;
     }
     return null;
   }
@@ -797,11 +1524,19 @@ export class App implements ShellHost {
 
   /** 换工具的唯一入口：工具栏、快捷键、验收脚本三条路径之后的行为必须完全一致 */
   private pickTool(tool: Tool): void {
+    // 选了构造/选择工具就离开画笔档：否则下一次落笔既画线又想构造，两条路都走不干净
+    if (!this.presentation && this.wbMode !== 'select') {
+      this.wbMode = 'select';
+      this.dom.root.classList.remove('drawing');
+      this.syncWhiteboard();
+    }
     this.machine = new ToolMachine(tool);
     this.lastError = null;
     this.view = this.machine.reset(this.toolContext());
     this.sync();
     this.invalidate();
+    // n 等分工具先问份数：工具本身不存状态，确认后写进会话设置（默认 3）
+    if (tool.divisions === true) this.openDialog('divisions');
   }
 
   /** 验证脚本按 id 换工具：与点工具栏、按快捷键走的是同一个入口（抛错而不是提示，脚本要知道自己写错了） */
@@ -817,6 +1552,9 @@ export class App implements ShellHost {
    * 生产路径的「打开另一个文件」将来也走这条。
    */
   resetPage(): void {
+    // 换纸前先收拾编辑态：就地编辑器与教学都锚在旧页的对象上
+    this.textEditor.close();
+    this.tutorial.stop();
     // 换文档 = 那份按 id 记的动画账整体作废。必须在替换 `docRef` **之前**装回：`stop()` 写的是当时那一页
     this.anim.halt();
     this.docRef = Document.blank({ size: cssSize(this.dom.canvas), dpr: window.devicePixelRatio || 1, name: 'P' });
@@ -979,6 +1717,13 @@ export class App implements ShellHost {
       error: this.lastError,
       notice: this.noticeText,
       viewport: { ...this.page.viewport },
+      // 就地编辑器与教学的可观察面：验收要问「卡片真的出现了、符号栏在左下角、教学停在第几关」
+      editing: {
+        text: this.textEditor.isOpen,
+        symbolBar: !this.dom.symbolbar.hidden,
+        symbolGroup: this.textEditor.groupIndex
+      },
+      tutorial: { open: this.tutorial.isOpen, step: this.tutorial.stepIndex },
       // 清单的可观察面（2.11）：验收装置要能问「现在看的是哪一页、一共有几页、各叫什么」。
       // 少了这一格，「撤销一次删除页面」在断言里就只剩状态栏那一句文案，而文案是可以写错的
       page: {
@@ -1033,23 +1778,33 @@ export class App implements ShellHost {
   }
 
   /**
-   * DOM 里现在有什么（14 章要的「面板与列表按浏览器验收」就读这几个数）。
-   * 断言用节点数而不是截图：「属性面板画了 12 行」在像素上量不出来，而节点数骗不了人。
+   * DOM 里现在有什么（14 章要的「工具条与菜单按浏览器验收」就读这几个数）。
+   * 断言用节点数而不是截图：「工具条画了 10 个工具」在像素上量不出来，而节点数骗不了人。
    */
   private uiSnapshot(): Record<string, unknown> {
     const d = this.dom;
     const n = (el: HTMLElement, selector: string): number => el.querySelectorAll(selector).length;
     return {
       menus: n(d.menubar, 'button'),
-      tools: n(d.palette, 'button'),
-      rail: n(d.rail, 'button'),
-      groups: n(d.props, 'section.group'),
-      rows: n(d.props, '.row'),
-      objects: n(d.objects, '.obj'),
+      tools: n(d.palette, '.tool-btn:not(.tool-folder):not(.rail-prefs)'),
+      folder: n(d.palette, '.tool-folder'),
+      propsGroups: n(d.props, '.group'),
+      propsRows: n(d.props, '.row'),
+      objects: n(d.objects, '.obj-row'),
+      objectsHidden: n(d.objects, '.obj-row.off'),
       tabs: n(d.tabs, '.tab'),
       popOpen: !d.pop.hidden,
       dialog: this.dialogs.name,
-      presentation: this.presentation
+      presentation: this.presentation,
+      ink: this.inkItems().length,
+      wbMode: this.wbMode,
+      wbPalette: this.wbPaletteOpen,
+      wbEraseMode: this.wbEraseMode,
+      wbEraserOpen: this.wbEraserOpen,
+      wbClearPending: this.clearPending,
+      wbHidden: this.dom.whiteboard.hidden,
+      inkColor: this.inkColor,
+      inkWidth: this.inkWidth
     };
   }
 
@@ -1218,4 +1973,22 @@ function layerCounts(ops: readonly DrawOp[]): Record<string, number> {
   const out: Record<string, number> = {};
   for (const op of ops) out[op.layer] = (out[op.layer] ?? 0) + 1;
   return out;
+}
+
+/**
+ * 演示模式里允许通过 `run()` 落地的动作：只剩「退出演示」。
+ * 拖点走状态机、书写走指针，都不经过这里；于是菜单快捷键、删除、撤销都在这一档被同一句话拦住。
+ */
+function presentationAllows(action: UiAction): boolean {
+  return action.kind === 'mode' && action.mode === 'presentation';
+}
+
+/** 白板四档：选择只拖点，笔写字，橡皮擦笔迹，文字插入/编辑文本 */
+type WbMode = 'select' | 'pen' | 'eraser' | 'text';
+
+/** 正在画的一笔：颜色与粗细跟着落笔那一刻，点集是世界坐标（缩放/平移时整笔跟着走） */
+interface InkStroke {
+  readonly color: string;
+  readonly width: number;
+  readonly points: Vec2[];
 }

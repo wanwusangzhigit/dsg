@@ -1,5 +1,5 @@
 /**
- * 显示列表生成器（agents.md 7.2 / 7.3）。
+ * 显示列表生成器（内部规范 7.2 / 7.3）。
  *
  * 输入是「场景状态 + 视口 + 页面配置」，输出是一串 `DrawOp`，**按 7.2 的图层序自底向上排好**。
  * 后端（M4-D 的 Canvas2D）只把这串指令翻译成 `ctx` 调用，不认识 Geometry、不认识 ObjType、
@@ -72,6 +72,7 @@ import {
 } from './theme';
 import type { TextCache, TextLayout, TextStyle } from './text';
 import { underlineWidthPx } from './text';
+import { renderMath } from './latex';
 import type { ScreenRect } from './hit';
 import type { Viewport, WorldBox } from './viewport';
 import { boxContainsPoint, pxToWorld, visibleWorldBox, worldLenToPx, worldToScreen } from './viewport';
@@ -405,6 +406,22 @@ function emitShape(out: Bucket, ctx: EmitCtx, item: DrawItem, g: Geometry, style
       emitPointGlyph(out, vp, g, style, alpha);
       return;
     }
+    case 'ink': {
+      if (g.points.length === 0) return;
+      const widthPx = Math.max(HAIRLINE_PX, worldLenToPx(vp, g.width));
+      const colorCss = rgbaToCss(g.color);
+      if (g.points.length === 1) {
+        const c = screenOf(vp, g.points[0]!);
+        out.add({ op: 'fill', layer: 'line', path: circlePath(c, widthPx / 2), colorCss, alpha });
+        return;
+      }
+      const path: PathSeg[] = g.points.map((p, i) => {
+        const q = screenOf(vp, p);
+        return i === 0 ? move(q.x, q.y) : line(q.x, q.y);
+      });
+      out.add({ op: 'stroke', layer: 'line', path, style: { colorCss, widthPx, dash: null, alpha } });
+      return;
+    }
     case 'segment':
     case 'ray':
     case 'line':
@@ -499,7 +516,7 @@ function textsOf(item: DrawItem, ctx: EmitCtx, g: Geometry): readonly TextSpec[]
     return [{ layer: 'measure', pos: screenOf(ctx.vp, g.anchor), align: 'left', style: item.style, defaultFamily: MEASURE_FONT, content, alpha, colorCss }];
   }
   if (g.kind === 'text') {
-    return [{ layer: 'label', pos: screenOf(ctx.vp, g.anchor), align: 'left', style: item.style, defaultFamily: ctx.docs.defaultFont, content: g.text, alpha, colorCss }];
+    return [{ layer: 'label', pos: screenOf(ctx.vp, g.anchor), align: 'left', style: item.style, defaultFamily: ctx.docs.defaultFont, content: renderMath(g.text), alpha, colorCss }];
   }
   if (item.label.length === 0 || !item.style.labelVisible || !isAutoLabelable(item.type)) return [];
   const anchor = labelAnchor(ctx.vp, g);
@@ -1218,6 +1235,9 @@ export function boundsOf(g: Geometry): WorldBox | null {
     }
     case 'polygon':
       for (const p of g.pts) grow(p);
+      break;
+    case 'ink':
+      for (const p of g.points) grow(p);
       break;
     case 'locus':
       for (const curve of g.curves) for (const p of curve) grow(p);

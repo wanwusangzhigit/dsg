@@ -1,5 +1,5 @@
 /**
- * 通用工具状态机（agents.md 5）。
+ * 通用工具状态机（内部规范 5）。
  *
  * 5 的原文是「工具必须实现为**显式状态机**，不允许用一堆散落的 if-else 拼凑」，紧接着又建议
  * 「为每个工具声明参数签名，通用状态机自动累积满足签名的参数，凑齐即构造」。
@@ -40,6 +40,7 @@ import { describeSignature, nextSlot, slotRejectReason } from './slots';
 import type { Slot } from './slots';
 import type {
   BoxState,
+  ConstructSpec,
   DragPoint,
   DragState,
   SliderState,
@@ -52,6 +53,7 @@ import type {
   ToolResult
 } from './tool';
 import { implicitFilling, previewOf } from './tools';
+import { findCrossing } from './crossing';
 import type { BoxBand } from '../render/display';
 
 /** 框选的方向：从左往右 = 只选完全在框内的；从右往左 = 选与框相交的（2.12「含交叉框选」，裁决 #71） */
@@ -247,6 +249,15 @@ export class ToolMachine {
   private downFreePoint(ctx: ToolContext, px: Vec2): ToolResult {
     const hover = this.computeHover(ctx, px);
     this.hover = hover;
+    // 点在两条曲线的交叉处 = 用户要的是交点，而不是其中一条线上的点（`crossing.ts` 的裁决）。
+    // 两个曲线对象一起充当父项，走 `emit` 造一个 INTERSECTION；普通落点仍走下面那条老路
+    if (hover.crossing !== null) {
+      this.filled = [
+        { id: hover.crossing.a.id, geometry: hover.crossing.a.geometry },
+        { id: hover.crossing.b.id, geometry: hover.crossing.b.geometry }
+      ];
+      return this.tryCommit(ctx, hover.world, hover, false);
+    }
     const hostSlot = this.tool.signature[0];
     const hit = hover.hit;
     const hostGeom = hit === null ? null : ctx.scene.geometryOf(hit.id);
@@ -259,7 +270,7 @@ export class ToolMachine {
       slotRejectReason(hostSlot, hostGeom, typeOf(ctx, hit.id)!) === null;
 
     const filled: SlotFilling[] = canHost && hit !== null && hostGeom !== null ? [{ id: hit.id, geometry: hostGeom }] : [];
-    const params = this.tool.paramsFactory(this.inputOf(ctx, filled, hover.world, hostGeom, canHost));
+    const params = this.tool.paramsFactory(this.inputOf(ctx, filled, hover.world, hostGeom, canHost, hover.crossing));
     const type = canHost ? this.tool.onPathTarget : this.tool.target;
     if (params === null || type === undefined || type === null) {
       this.cursor = 'not-allowed';
@@ -284,6 +295,15 @@ export class ToolMachine {
     const hover = this.computeHover(ctx, px);
     this.hover = hover;
     const next = this.nextSlotOf();
+    // 交点工具：点在两条曲线的交叉处，一击就把两个曲线槽一起装满（GeoGebra 里那个顺手动作）。
+    // 只有「一个槽都还没装」时走这条；已经点了一条线的人仍按原签名点第二条
+    if (this.filled.length === 0 && hover.crossing !== null) {
+      this.filled = [
+        { id: hover.crossing.a.id, geometry: hover.crossing.a.geometry },
+        { id: hover.crossing.b.id, geometry: hover.crossing.b.geometry }
+      ];
+      return this.tryCommit(ctx, hover.world, hover, false);
+    }
     const hit = hover.hit;
     if (hit === null) {
       // 空白处落点：槽位收得到一个点就装成隐式自由点，收不到就只报文案（见文件头的裁决）
@@ -345,16 +365,32 @@ export class ToolMachine {
       return this.result(ctx, [], true);
     }
     const hoverGeom = hover?.hit === null || hover === null ? null : this.geometryOfHit(ctx, hover);
-    const params = this.tool.paramsFactory(this.inputOf(ctx, filled, world, hoverGeom, hover?.acceptable === true));
-    if (params === null) {
-      this.phase = 'ready';
-      this.cursor = 'not-allowed';
-      this.status = `${this.tool.label}：这些参数凑不出合法对象`;
-      return this.result(ctx, [], true);
-    }
+    const input = this.inputOf(ctx, filled, world, hoverGeom, hover?.acceptable === true, hover?.crossing ?? null);
     const type = this.tool.target;
     if (type === null) return this.result(ctx, [], false);
-    const intents: ToolIntent[] = [{ kind: 'construct', type, parents: this.filled.slice(0, arity).map(parentOf), params }];
+    const parents = this.filled.slice(0, arity).map(parentOf);
+    let specs: readonly ConstructSpec[];
+    if (this.tool.emit !== undefined) {
+      // 一槽 → 多对象（n 等分）：所有对象共享同一批父项，隐式点由应用层去重
+      const emitted = this.tool.emit(input, parents);
+      if (emitted === null || emitted.length === 0) {
+        this.phase = 'ready';
+        this.cursor = 'not-allowed';
+        this.status = `${this.tool.label}：这些参数凑不出合法对象`;
+        return this.result(ctx, [], true);
+      }
+      specs = emitted;
+    } else {
+      const params = this.tool.paramsFactory(input);
+      if (params === null) {
+        this.phase = 'ready';
+        this.cursor = 'not-allowed';
+        this.status = `${this.tool.label}：这些参数凑不出合法对象`;
+        return this.result(ctx, [], true);
+      }
+      specs = [{ type, parents, params }];
+    }
+    const intents: ToolIntent[] = specs.map((s) => ({ kind: 'construct', type: s.type, parents: s.parents, params: s.params }));
     const label = this.tool.label;
     this.abandon();
     this.status = `${label}：已构造`;
@@ -543,13 +579,15 @@ export class ToolMachine {
     filled: readonly SlotFilling[],
     hover: Vec2 | null,
     hoverGeometry: Geometry | null,
-    hoverAcceptable: boolean
+    hoverAcceptable: boolean,
+    crossing: HoverInfo['crossing']
   ): ToolInput {
     return {
       filled,
       hover,
       hoverGeometry,
       hoverAcceptable,
+      crossing,
       nextSlot: nextSlot(this.tool.signature, filled.length),
       docs: ctx.docs
     };
@@ -566,7 +604,10 @@ export class ToolMachine {
       const type = typeOf(ctx, hit.id);
       acceptable = geom !== null && type !== null && ctx.scene.isUsableInput(hit.id) && slotRejectReason(next, geom, type) === null;
     }
-    return { hit, acceptable, world: snapRes.world, snapMark: snapRes.marker };
+    // 只有显式开了 `crossing` 的工具才付这份代价（每次悬停最多几条曲线的两两求交）；
+    // 其余工具一眼都不看，行为与没有这个功能时逐位一致
+    const crossing = this.tool.crossing === true && next !== null ? findCrossing(ctx.vp, ctx.targets, ctx.scene, next, px) : null;
+    return { hit, acceptable, world: snapRes.world, snapMark: snapRes.marker, crossing };
   }
 
   private geometryOfHit(ctx: ToolContext, hover: HoverInfo): Geometry | null {
@@ -575,6 +616,8 @@ export class ToolMachine {
 
   private hoverStatus(ctx: ToolContext, hover: HoverInfo): string {
     if (this.filled.length > 0) return describeSignature(this.tool.signature, this.filled);
+    // 交叉处的文案要盖过「线上一点」：用户的意图在这一点上是明确的，先把答案说出来
+    if (this.tool.crossing === true && hover.crossing !== null) return `${this.tool.label}：单击作出这两条线的交点`;
     if (this.tool.behavior !== 'slots') return defaultStatus(this.tool, this.filled, this.nextSlotOf());
     const next = this.nextSlotOf();
     if (next === null) return '参数齐了，按 Enter 提交';
@@ -619,7 +662,7 @@ export class ToolMachine {
     if (this.phase !== 'idle' && this.phase !== 'collect' && this.phase !== 'ready') return [];
     if (this.tool.behavior === 'select' || this.hover === null) return [];
     const filled = this.fillings(ctx);
-    const input = this.inputOf(ctx, filled, this.hover.world, this.geometryOfHit(ctx, this.hover), this.hover.acceptable);
+    const input = this.inputOf(ctx, filled, this.hover.world, this.geometryOfHit(ctx, this.hover), this.hover.acceptable, this.hover.crossing);
     return previewOf(this.tool, input);
   }
 
@@ -724,10 +767,16 @@ const TYPE_LABELS: Partial<Record<ObjType, string>> = {
   [ObjType.PERPENDICULAR]: '垂线',
   [ObjType.PARALLEL]: '平行线',
   [ObjType.ANGLE_BISECTOR]: '角平分线',
+  [ObjType.CUT_POINT]: '截取点',
+  [ObjType.EQUAL_ANGLE_RAY]: '等角射线',
+  [ObjType.DIVIDE_POINT]: '等分点',
+  [ObjType.DIVIDE_RAY]: '等分射线',
   [ObjType.SYMMEDIAN]: '陪位中线',
   [ObjType.CIRCLE_CP]: '圆',
   [ObjType.CIRCLE_CR]: '圆（半径）',
   [ObjType.CIRCLE_3P]: '圆（三点）',
+  [ObjType.TANGENT_LINE]: '切线',
+  [ObjType.COMMON_TANGENT]: '公切线',
   [ObjType.ARC_ON_CIRCLE]: '弧',
   [ObjType.ARC_3P]: '弧（三点）',
   [ObjType.POLYGON]: '多边形',
@@ -753,6 +802,7 @@ const TYPE_LABELS: Partial<Record<ObjType, string>> = {
   [ObjType.PARAMETER]: '参数',
   [ObjType.TEXT]: '文本',
   [ObjType.LABEL]: '标签',
+  [ObjType.INK]: '笔迹',
   [ObjType.IMAGE]: '图片',
   [ObjType.ACTION_BUTTON]: '操作按钮',
   [ObjType.CUSTOM_TOOL_INSTANCE]: '自定义工具',
@@ -795,6 +845,8 @@ function labelOfKind(g: Geometry): string {
       return '迭代';
     case 'text':
       return '文本';
+    case 'ink':
+      return '笔迹';
     case 'image':
       return '图像';
     default:
@@ -828,6 +880,11 @@ function sameHover(a: HoverInfo | null, b: HoverInfo | null): boolean {
   if (a === null || b === null) return a === b;
   if ((a.hit?.id ?? -1) !== (b.hit?.id ?? -1)) return false;
   if (a.acceptable !== b.acceptable) return false;
+  // 交叉处的出现/消失/换一对曲线都要重画：预览点是它画出来的
+  const ca = a.crossing;
+  const cb = b.crossing;
+  if ((ca === null) !== (cb === null)) return false;
+  if (ca !== null && cb !== null && (ca.a.id !== cb.a.id || ca.b.id !== cb.b.id || ca.branch !== cb.branch)) return false;
   return a.world.x === b.world.x && a.world.y === b.world.y;
 }
 

@@ -5,6 +5,32 @@ desktop/node_modules/
 # 打包产物（pack:desktop 生成的 Electron 可执行文件，225 MB，超过 GitHub 单文件 100 MB 上限）
 dist-desktop/
 
+# Web 静态构建产物（npm run build:web 生成）
+dist-web/
+
+# npm 包产物（npm run build:pkg / npm pack 生成）
+dist/
+*.tgz
+
+# 示例输出（examples/*.mjs 生成）
+examples/out/
+
+# 内部协作文档（不进入公开仓库）
+agents.md
+
+# 本地部署状态与凭据
+.wrangler/
+.env
+.env.*
+*.pem
+*.key
+*.p12
+*.crt
+.uploads/
+
+# 测试覆盖率
+coverage/
+
 # 杂项
 *.log
 .DS_Store

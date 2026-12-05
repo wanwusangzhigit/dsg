@@ -6,7 +6,7 @@
  * 这个布局，而本仓库至今只有 typescript + vitest 两个 devDependencies，能不加就不加。
  * 这里直接复制已装好的 `node_modules/electron/dist`，换掉 `default_app.asar`、
  * 把源码放进 `resources/app/`，再把二进制改成应用名——一次 `cp` 就能复现的过程，
- * 比一层打包器的隐式行为更容易核对（agents.md 第 13 章「离线、零构建依赖」的同一条纪律）。
+ * 比一层打包器的隐式行为更容易核对（内部规范 第 13 章「离线、零构建依赖」的同一条纪律）。
  *
  * 运行期目录结构与源码树同形，于是 `tools/devserver.mjs` 的 `ROOT` 仍指向应用根、
  * `desktop/main.mjs` 的 `../tools/devserver.mjs` 与 `./preload.mjs` 都不用改一个字。

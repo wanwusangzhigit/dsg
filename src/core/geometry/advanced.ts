@@ -272,6 +272,84 @@ export function polarLine(c: CircleGeom, P: Vec2): Result<LineSpec> {
 }
 
 /**
+ * 过圆外一点 P 作圆 (O,r) 的切线：返回 [绕 OP 转 +α 的一条, 转 −α 的一条]。
+ *
+ * 切点 T 满足 OT ⟂ PT，于是 cos α = r/|OP|，T 在以 OP 为始边、转角 ±α 的半径端点上。
+ * 点在圆上时两条切线重合（只有一条），仍返回单元素数组——branch 0 有效、branch 1 越界；
+ * 点在圆内没有实切线，报 `no_intersection` 让状态栏把原因说清楚，而不是静默不画。
+ */
+export function tangentLinesFromPoint(c: CircleGeom, P: Vec2): Result<readonly LineSpec[]> {
+  const w = sub(P, c.center);
+  const d2 = lenSq(w);
+  const d = Math.sqrt(d2);
+  const scale = Math.max(d, c.r, 1);
+  const eps = REL_EPS * scale;
+  if (d <= eps) return err('out_of_domain', { why: 'tangent_point_at_center' });
+  if (c.r <= eps) return err('out_of_domain', { why: 'zero_radius_circle' });
+  if (d < c.r - eps) return err('no_intersection', { why: 'tangent_point_inside_circle' });
+  const u = { x: w.x / d, y: w.y / d };
+  if (Math.abs(d - c.r) <= eps) {
+    // 点在圆上：切线垂直于半径
+    const one = lineSpec({ a: P, b: { x: P.x - u.y, y: P.y + u.x } }, 'tangentLine');
+    return one.ok ? ok([one.value]) : one;
+  }
+  const alpha = Math.acos(c.r / d);
+  const out: LineSpec[] = [];
+  for (const sign of [1, -1]) {
+    const st = Math.sin(alpha) * sign;
+    const ct = Math.cos(alpha);
+    const T = {
+      x: c.center.x + c.r * (ct * u.x - st * u.y),
+      y: c.center.y + c.r * (st * u.x + ct * u.y)
+    };
+    // 用「切点处垂直于半径」的方向而不是 P→T：P 贴着圆时 T 几乎与 P 重合，两点定线会退化
+    const n = { x: (T.x - c.center.x) / c.r, y: (T.y - c.center.y) / c.r };
+    const one = lineSpec({ a: P, b: { x: P.x - n.y, y: P.y + n.x } }, 'tangentLine');
+    if (!one.ok) return one;
+    out.push(one.value);
+  }
+  return ok(out);
+}
+
+/**
+ * 两圆的公切线：顺序固定为 [外公切 +, 外公切 −, 内公切 +, 内公切 −]，最多 4 条。
+ *
+ * 直线写成 n·X = c（|n|=1）；让 circle 1 在正侧（n·O₁ − c = r₁），
+ * 则 n·(O₂−O₁) = s·r₂ − r₁（s = +1 同侧 / −1 交叉），
+ * n = k·u ± √(1−k²)·u⊥，k = (s·r₂ − r₁)/d。切点 O₁ − r₁n，方向 u⊥。
+ * 某一类不存在（两圆相交时没有内公切线、内含时两类都没有）就整类不出现；
+ * branch 序号因此保持稳定：外公切永远是 0/1，不会因为内公切消失而挪位。
+ */
+export function commonTangentLines(c1: CircleGeom, c2: CircleGeom): Result<readonly LineSpec[]> {
+  const w = sub(c2.center, c1.center);
+  const d2 = lenSq(w);
+  const d = Math.sqrt(d2);
+  const scale = Math.max(d, c1.r, c2.r, 1);
+  const eps = REL_EPS * scale;
+  if (d <= eps) {
+    const sameR = Math.abs(c1.r - c2.r) <= eps;
+    return err(sameR ? 'coincident' : 'no_intersection', { why: 'concentric_circles' });
+  }
+  const u = { x: w.x / d, y: w.y / d };
+  const v = { x: -u.y, y: u.x };
+  const out: LineSpec[] = [];
+  for (const same of [true, false]) {
+    const k = same ? (c2.r - c1.r) / d : -(c1.r + c2.r) / d;
+    const h2 = 1 - k * k;
+    if (h2 < -REL_EPS) continue;
+    const h = Math.sqrt(Math.max(0, h2));
+    for (const sign of [1, -1]) {
+      const n = { x: k * u.x + sign * h * v.x, y: k * u.y + sign * h * v.y };
+      const a = { x: c1.center.x - c1.r * n.x, y: c1.center.y - c1.r * n.y };
+      const one = lineSpec({ a, b: { x: a.x - n.y, y: a.y + n.x } }, 'commonTangent');
+      if (!one.ok) return one;
+      out.push(one.value);
+    }
+  }
+  return out.length === 0 ? err('no_intersection', { why: 'no_common_tangent' }) : ok(out);
+}
+
+/**
  * A 对旁切圆：与 BC 边、AB/AC 两延长线相切。
  *
  * 沿用 `excenter` 的约定——**parents[0] 就是「所对顶点」**（2.10 的参数顺序语义）：

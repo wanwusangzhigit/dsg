@@ -3,7 +3,7 @@
  *
  * 参考原版几何画板左侧「工具文件夹」的编号分类（01 线工具 / 02 角工具 / 03 三角形 … 18 页面模版）：
  * 工具表本身是**一张扁平数据**，状态机按 id 判收（#70），这里给它加一层纯粹的呈现分组，
- * 让 60 条工具在菜单与工具箱里按几何语义成组、可折叠，而不是一字排开。
+ * 让 62 条工具在菜单与工具箱里按几何语义成组、可折叠，而不是一字排开。
  *
  * 三条边界：
  * - **不动 `Tool` 类型、不动 `machine.ts`**：分组是 UI 呈现口径，不是工具行为。工具表仍是唯一事实来源，
@@ -36,14 +36,14 @@ export interface ToolGroup {
 export const TOOL_GROUPS: readonly ToolGroup[] = [
   { id: 'select-point', label: '选择与点', menu: 'tools', members: ['select', 'point'] },
   { id: 'lines', label: '线工具', menu: 'tools', members: ['segment', 'ray', 'line', 'vector'] },
-  { id: 'circles', label: '圆工具', menu: 'tools', members: ['circle', 'circle-radius', 'circle-3p'] },
+  { id: 'circles', label: '圆工具', menu: 'tools', members: ['circle', 'circle-radius', 'circle-3p', 'tangent', 'common-tangent'] },
   { id: 'polygons', label: '多边形', menu: 'tools', members: ['polygon'] },
 
   {
     id: 'basic-construct',
     label: '基础构造',
     menu: 'construct',
-    members: ['midpoint', 'intersection', 'perpendicular', 'parallel', 'perpendicular-foot', 'angle-bisector']
+    members: ['midpoint', 'intersection', 'perpendicular', 'parallel', 'perpendicular-foot', 'angle-bisector', 'cut-length', 'equal-angle', 'divide-segment', 'divide-angle']
   },
   {
     id: 'triangle-centers',
@@ -91,6 +91,22 @@ export const TOOL_GROUPS: readonly ToolGroup[] = [
 /** 某个菜单里的组，按 `TOOL_GROUPS` 的顺序。传非工具菜单的 id 时返回空表（不抛，调用方便） */
 export function groupsOfMenu(menu: string): readonly ToolGroup[] {
   return TOOL_GROUPS.filter((g) => g.menu === menu);
+}
+
+/**
+ * 菜单栏下拉里真正展开的组（未列出的菜单 = 全部组照旧展开）。
+ * 「构造」只展开基础构造：40 条构造工具铺在下拉里太长；其余组仍完整留在工具文件夹
+ * （左侧图标条的「更多工具」）里，入口一个都不少。工具文件夹本身**不受此表影响**。
+ */
+export const MENU_BAR_GROUPS: Readonly<Partial<Record<ToolMenu, readonly string[]>>> = {
+  construct: ['basic-construct']
+};
+
+/** 菜单栏要显示的组；没有配置就是全部组（顺序同 `groupsOfMenu`） */
+export function barGroupsOfMenu(menu: string): readonly ToolGroup[] {
+  const allow = MENU_BAR_GROUPS[menu as ToolMenu];
+  if (allow === undefined) return groupsOfMenu(menu);
+  return groupsOfMenu(menu).filter((g) => allow.includes(g.id));
 }
 
 const GROUP_BY_TOOL = new Map<string, ToolGroup>();

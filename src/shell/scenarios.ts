@@ -105,6 +105,41 @@ function driverId(app: App): number {
 }
 
 /**
+ * 截取长度与作等角：射线 AX、来源线段 BC（长度 3）、已知角 ∠PQR = 90°。
+ * 装配后应得到 D=(3,0)（AD = BC = 3）与从 A 出发、与 AX 成 90° 的射线。
+ */
+function buildCutAngle(app: App): void {
+  const a = must(app.page.add(freePoint(0, 0)));
+  const x = must(app.page.add(freePoint(6, 0)));
+  const ax = must(app.page.add(bare(ObjType.RAY), [a, x]));
+  const b = must(app.page.add(freePoint(1, 1)));
+  const c = must(app.page.add(freePoint(4, 1)));
+  const bc = must(app.page.add(bare(ObjType.SEGMENT), [b, c]));
+  must(app.page.add(bare(ObjType.CUT_POINT), [ax, bc]));
+  const p = must(app.page.add(freePoint(0, 3)));
+  const q = must(app.page.add(freePoint(2, 3)));
+  const r = must(app.page.add(freePoint(2, 4.5)));
+  must(app.page.add({ type: ObjType.EQUAL_ANGLE_RAY, value: { branch: 0 } } as Params, [p, q, r, ax]));
+}
+
+/**
+ * n 等分：线段 (−4,0)→(4,0) 的三等分点，以及 ∠ABC = 90° 的两条三等分射线。
+ * 两个工具都是「一槽 → 多对象」，场景只负责把对象摆进页面，份数写在各自的 payload 里。
+ */
+function buildDivide(app: App): void {
+  const a = must(app.page.add(freePoint(-4, 0)));
+  const b = must(app.page.add(freePoint(4, 0)));
+  const ab = must(app.page.add(bare(ObjType.SEGMENT), [a, b]));
+  must(app.page.add({ type: ObjType.DIVIDE_POINT, value: { n: 3, k: 1 } } as Params, [ab]));
+  must(app.page.add({ type: ObjType.DIVIDE_POINT, value: { n: 3, k: 2 } } as Params, [ab]));
+  const arm = must(app.page.add(freePoint(2, 2)));
+  const vertex = must(app.page.add(freePoint(0, 2)));
+  const upper = must(app.page.add(freePoint(0, 4)));
+  must(app.page.add({ type: ObjType.DIVIDE_RAY, value: { n: 3, k: 1, branch: 0 } } as Params, [arm, vertex, upper]));
+  must(app.page.add({ type: ObjType.DIVIDE_RAY, value: { n: 3, k: 2, branch: 0 } } as Params, [arm, vertex, upper]));
+}
+
+/**
  * 验收 4 的图（M5-E2 构造参数行 / 迭代表）：一条轨迹、一组迭代、一个可当深度来源的参数。
  *
  * 装配仍然只用 `Page.add`，但这里刻意把两件**聚合几何**都造成有效的：
@@ -343,6 +378,40 @@ export const SCENARIOS: ReadonlyMap<string, Scenario> = new Map<string, Scenario
         (app) => {
           app.setToolById('select');
           app.dragWorld(P(4, 0), P(5, 0));
+        }
+      ]
+    }
+  ],
+  [
+    'cut-angle',
+    {
+      name: 'cut-angle',
+      build: (app) => {
+        frame(app, 10);
+        buildCutAngle(app);
+      },
+      steps: [
+        // 1：把来源线段 BC 的端点 C 从 (4,1) 拖到 (5,1) → 长度 3 变 4，截取点 D 从 (3,0) 跟到 (4,0)
+        (app) => {
+          app.setToolById('select');
+          app.dragWorld(P(4, 1), P(5, 1));
+        }
+      ]
+    }
+  ],
+  [
+    'divide',
+    {
+      name: 'divide',
+      build: (app) => {
+        frame(app, 10);
+        buildDivide(app);
+      },
+      steps: [
+        // 1：把线段右端从 (4,0) 拖到 (8,0)：长度 8 → 12，三等分点从 ±4/3 跟到 0 / 4
+        (app) => {
+          app.setToolById('select');
+          app.dragWorld(P(4, 0), P(8, 0));
         }
       ]
     }

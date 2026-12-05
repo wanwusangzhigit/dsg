@@ -8,6 +8,7 @@
  */
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
+import { Menu, screen } from 'electron';
 
 export async function runVerifySuite(win, paths) {
   const results = [];
@@ -25,7 +26,29 @@ export async function runVerifySuite(win, paths) {
   const hasDesktop = await js('typeof window.desktop === "object"');
   check('preload 在 contextIsolation 下注入了 window.desktop', hasDesktop === true, String(hasDesktop));
 
-  /* 打开：在 renderer 里造一份当前文档的 .gsb 字节，塞进 file input，走完整的 change → openGsb 链 */
+  /* 原生菜单栏：这是桌面壳存在的一半理由，浏览器里根本没有这一层 */
+  const menu = Menu.getApplicationMenu();
+  const labels = menu === null ? [] : menu.items.map((i) => i.label);
+  check(
+    '原生菜单栏是 文件/编辑/显示/演示/窗口/帮助 六栏（不是页面里那张 DOM 菜单）',
+    ['文件', '编辑', '显示', '演示', '窗口', '帮助'].every((l) => labels.includes(l)),
+    labels.join('、')
+  );
+  const present = menu?.items.find((i) => i.label === '演示');
+  const presentItems = present?.submenu?.items ?? [];
+  check(
+    '演示菜单里有 F5 进入/退出演示与「演示显示器」单选（多显示器投放的入口）',
+    presentItems.some((i) => i.accelerator === 'F5') && presentItems.some((i) => i.label === '演示显示器'),
+    presentItems.map((i) => i.label ?? i.role).join('、')
+  );
+  const displayItems = presentItems.find((i) => i.label === '演示显示器')?.submenu?.items ?? [];
+  check(
+    `「演示显示器」列出当前 ${screen.getAllDisplays().length} 块显示器且至少选了一块`,
+    displayItems.length === screen.getAllDisplays().length && displayItems.some((i) => i.checked === true),
+    `${displayItems.length} 项`
+  );
+
+  /* 打开：在 renderer 里造一份当前文档的 .dsg 字节，塞进 file input，走完整的 change → openGsb 链 */
   const open = await js(`(async () => {
     __app.app.openDialog('open');
     const input = document.querySelector('#dialogs input[data-field="gsb-file"]');
@@ -33,7 +56,7 @@ export async function runVerifySuite(win, paths) {
     const before = __app.app.report();
     const bytes = __app.app.exports.gsb();
     const dt = new DataTransfer();
-    dt.items.add(new File([bytes], 'verify.gsb', { type: 'application/octet-stream' }));
+    dt.items.add(new File([bytes], 'verify.dsg', { type: 'application/octet-stream' }));
     input.files = dt.files;
     input.dispatchEvent(new Event('change', { bubbles: true }));
     for (let i = 0; i < 100 && __app.app.report().open === null; i++) await new Promise((r) => setTimeout(r, 20));
@@ -45,7 +68,7 @@ export async function runVerifySuite(win, paths) {
     };
   })()`);
   check(
-    '打开 .gsb：read() → Document.fromGsb() 替换整份文档，对象数与页数不变',
+    '打开 .dsg：read() → Document.fromGsb() 替换整份文档，对象数与页数不变',
     open.open?.ok === true && open.open.pages === open.before.pages && open.after.objects === open.before.objects,
     JSON.stringify(open)
   );
@@ -68,15 +91,15 @@ export async function runVerifySuite(win, paths) {
   check('printToPDF 产出 PDF 字节（%PDF 头）', JSON.stringify(pdfHead) === JSON.stringify([37, 80, 68, 70]), JSON.stringify(pdfHead));
 
   /* 保存：VERIFY 模式下不弹对话框，直接写 userData，核字节与当前文档一致 */
-  const saved = await js(`(async () => { const b = __app.app.exports.gsb(); return { ok: await window.desktop.saveFile('smoke.gsb', b), size: b.length }; })()`);
+  const saved = await js(`(async () => { const b = __app.app.exports.gsb(); return { ok: await window.desktop.saveFile('smoke.dsg', b), size: b.length }; })()`);
   let savedOk = false;
   try {
-    const disk = await readFile(join(paths.userData, 'verify-smoke.gsb'));
+    const disk = await readFile(join(paths.userData, 'verify-smoke.dsg'));
     savedOk = saved.ok === true && disk.length === saved.size && disk[0] === 0x47 && disk[1] === 0x53;
   } catch (e) {
     console.log('    读取保存文件失败：', String(e));
   }
-  check('原生保存路径写出 .gsb 字节（GSKB 头，长度一致）', savedOk, JSON.stringify(saved));
+  check('原生保存路径写出 .dsg 字节（GSKB 头，长度一致）', savedOk, JSON.stringify(saved));
 
   /* PDF 按钮只在 desktop 下出现（#97：没有的平台不摆一个点了不动的按钮） */
   const pdfBtn = await js(`(async () => { __app.app.openDialog('exportPng'); return document.querySelector('#dialogs [data-act="export-pdf"]') !== null; })()`);

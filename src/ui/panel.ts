@@ -1,5 +1,5 @@
 /**
- * 面板模型（agents.md 4.5 的「右侧属性面板 + 对象列表」，4.2 的可编辑项）。
+ * 面板模型（内部规范 4.5 的「右侧属性面板 + 对象列表」，4.2 的可编辑项）。
  *
  * 这一层**只产出行，不持有状态**：给它一页对象与选择集，它返回该画什么控件、
  * 控件当前值是多少、改动要发哪条 `UiAction`。状态仍归 `Page`（#75 的唯一所有者），
@@ -18,7 +18,7 @@ import type { NumField } from '../core/objects/params';
 import { ANIM_DURATION, ANIM_EASES, ANIM_LOOPS, ANIM_RATE, ANIM_RATE_PRESETS, type AnimState } from '../document/animation';
 import { ANGLE_UNIT, FONT_FLAG, LINE_STYLE, POINT_STYLE, UNIT, type StyleRecord } from '../io/gsb/model';
 import { DEFAULT_PALETTE } from '../render/theme';
-import type { GridModeName, UiAction } from './action';
+import type { GridModeName, ObjectAction, UiAction } from './action';
 import { PAGE_FLAG_NAMES, GRID_MODE_NAMES } from './action';
 import { ANGLE_UNIT_LABELS, GRID_MODE_LABELS, LENGTH_UNIT_LABELS, animRateLabel, typeNameOf } from './menu';
 
@@ -246,6 +246,9 @@ function traitsOf(kind: Geometry['kind'] | null): StyleTraits {
     case 'text':
     case 'button':
       return { stroke: true, fill: false, width: false, lineStyle: false, point: false, text: true, measure: false, labelable: true };
+    case 'ink':
+      // 笔迹的颜色与粗细在 payload 里（落笔时定下），面板只给颜色/线宽之外的通用操作留位置
+      return { stroke: true, fill: false, width: true, lineStyle: false, point: false, text: false, measure: false, labelable: false };
     case 'measure':
       return { stroke: true, fill: false, width: false, lineStyle: false, point: false, text: true, measure: true, labelable: false };
   }
@@ -572,8 +575,8 @@ export interface ObjectRow {
   /** 描边色（行首的色块，颜色是「哪个对象」的第二信道） */
   readonly color: number;
   /** 点这一行 = 选中它（Shift 点 = 加选，由外壳按修饰键改 `mode`） */
-  readonly selectAction: UiAction;
-  readonly actions: readonly UiAction[];
+  readonly selectAction: ObjectAction;
+  readonly actions: readonly ObjectAction[];
 }
 
 /**

@@ -1,5 +1,5 @@
 /**
- * 几何求值的失败建模：内核永不抛异常（见 agents.md 第 12 章）。
+ * 几何求值的失败建模：内核永不抛异常（见 内部规范 第 12 章）。
  */
 
 export type DegenerateReason =

@@ -11,7 +11,7 @@ import { compile } from '../../src/core/expression/compile';
 import { parse } from '../../src/core/expression/parse';
 
 /**
- * 随机拖动模糊测试（agents.md 第 9 章硬性要求）：
+ * 随机拖动模糊测试（内部规范 第 9 章硬性要求）：
  * 随机创建 200 个对象、随机拖动 10000 次（其间周期性扰动参数），要求
  *   ① 不崩溃（内核不抛异常）
  *   ② 不产生 NaN/Inf

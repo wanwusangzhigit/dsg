@@ -134,8 +134,8 @@ describe('record：8.4 的 OBJECT 记录布局', () => {
     expect([...rec.payload]).toEqual([9, 8, 7, 6]);
   });
 
-  it('type 认识但求值器没实现（TEXT）→ foreign(not_implemented)，显示字段仍读到', () => {
-    const out = expectFOk(decodeRecord(new ByteReader(recordBytes(foreign(6, ObjType.TEXT, [0, 0, 0, 0])))));
+  it('type 认识但求值器没实现（LABEL）→ foreign(not_implemented)，显示字段仍读到', () => {
+    const out = expectFOk(decodeRecord(new ByteReader(recordBytes(foreign(6, ObjType.LABEL, [0, 0, 0, 0])))));
     const got = out as ForeignObject;
     expect(got.why).toBe('not_implemented');
     expect(got.id).toBe(6);
@@ -273,7 +273,7 @@ describe('chunks：META / DOCS / VIEW / PAGE', () => {
   });
 
   it('PAGE 往返：三个对象（含 foreign）顺序与内容不变', () => {
-    const p = page(1, [decoded(1, free(0, 0)), decoded(2, seg(), [1, 3]), foreign(3, 0x0090, [1, 2, 3, 4], 'not_implemented')]);
+    const p = page(1, [decoded(1, free(0, 0)), decoded(2, seg(), [1, 3]), foreign(3, ObjType.LABEL, [1, 2, 3, 4], 'not_implemented')]);
     const w = new ByteWriter();
     encodePage(w, p);
     const out = expectFOk(decodePage(new ByteReader(w.take())));
@@ -550,7 +550,7 @@ describe('link：PageRecord ↔ Scene（第 7.4 节）', () => {
   it('foreign 对象不进场景，其依赖者级联缺席，两笔账都记得清', () => {
     const p = page(1, [
       decoded(1, free(0, 0)),
-      foreign(2, ObjType.TEXT, [1, 2, 3, 4], 'not_implemented'),
+      foreign(2, ObjType.LABEL, [1, 2, 3, 4], 'not_implemented'),
       decoded(3, seg(), [1, 2]),
       decoded(4, mid(), [3, 3])
     ]);

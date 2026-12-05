@@ -1,5 +1,5 @@
 /**
- * 界面动作的**唯一词表**（agents.md 4.1 / 4.2 / 4.6）。
+ * 界面动作的**唯一词表**（内部规范 4.1 / 4.2 / 4.6）。
  *
  * 菜单项、工具栏、面板控件、右键菜单、快捷键——它们全都要落到同一个 `UiAction` 上。
  * 这条约束的用处不是整齐：外壳若各自发明「隐藏」「关网格」这类私有事件，
@@ -65,12 +65,18 @@ export type FontBit = 'bold' | 'italic';
 /**
  * `snap` 是 2.9 的总开关，`snapGrid` / `snapObject` 是它下面两个「吸到什么」的位（DOCS 的三个 bool）。
  * 分成三条而不是合成一条：`DOCS.snapToGrid` 与 `snapToObject` 在文件里就是各自独立的字段，
- * 合并表达会让「只吸格点」这种组合无法落到一个动作上（而 agents.md 2.9 要的正是这两种目标都能选）。
+ * 合并表达会让「只吸格点」这种组合无法落到一个动作上（而 内部规范 2.9 要的正是这两种目标都能选）。
  * `angleUnit` / `gridSpacing` / `decimals` / `defaultUnit` / `font` 是文档口径（#87）：
  * 它们只有「带一个值」这一种用法，落点在「文档属性…」对话框，菜单上没有它们的平铺项。
  */
 export type ModeName =
   | 'presentation'
+  /** 白板工具（编辑与演示共用）：画笔 / 橡皮 / 文字 */
+  | 'pen'
+  | 'eraser'
+  | 'text'
+  /** 回到白板的「选择」：演示里只拖点，编辑里退出画笔 */
+  | 'select'
   | 'snap'
   | 'snapGrid'
   | 'snapObject'
@@ -95,6 +101,8 @@ export type PageOp =
   | 'goto'
   | 'moveLeft'
   | 'moveRight';
+/** 新手教学只有开与关两种意图：分步的「下一步」由教学卡片自己管，不需要经过菜单 */
+export type TutorialOp = 'start' | 'stop';
 export type DialogName =
   | 'new'
   | 'open'
@@ -139,6 +147,27 @@ export type AnimOp =
   | 'ease'
   | 'resetRange';
 
+/** 对象级动作（面板、对象列表与右键菜单共用的那一类） */
+export interface ObjectAction {
+  readonly kind: 'object';
+  readonly op: ObjectOp;
+  /** 省略 = 当前选择集 */
+  readonly ids?: readonly number[];
+  /** 勾选框类操作的目标态；`'toggle'` = 翻转（快捷键只能表达翻转，表达不了「一律设为显示」） */
+  readonly on?: boolean | 'toggle';
+  /** 仅 `op: 'fontFlag'`：翻哪一个位 */
+  readonly bit?: FontBit;
+  /** 仅 `op: 'param'`：改哪一格数字（2.5 的参数四格 + 2.7 的采样 / 区间 / 深度）。面板各行各写自己那一格，不靠顺序猜 */
+  readonly field?: NumField;
+  readonly text?: string;
+  /**
+   * 控件里那一个值。`null` 只由「取样起点 / 终点」那两栏的空输入给出，意思是「这一格没填」
+   * （于是取宿主的整个定义域）——它不是一个数字，也就不许被读成 0。
+   */
+  readonly value?: number | string | null;
+  readonly style?: Partial<StyleRecord>;
+}
+
 export type UiAction =
   /** 切换当前工具（`toolId` 是 `ALL_TOOLS` 的 `id`，外壳查表，不在这里重述签名） */
   | { readonly kind: 'tool'; readonly toolId: string }
@@ -148,25 +177,7 @@ export type UiAction =
   | { readonly kind: 'panel'; readonly panel: PanelId | 'all'; readonly op: PanelOp | 'resetLayout' }
   | { readonly kind: 'view'; readonly op: ViewOp; readonly mode?: GridModeName; readonly color?: number }
   | { readonly kind: 'selection'; readonly op: SelectionOp }
-  | {
-      readonly kind: 'object';
-      readonly op: ObjectOp;
-      /** 省略 = 当前选择集 */
-      readonly ids?: readonly number[];
-      /** 勾选框类操作的目标态；`'toggle'` = 翻转（快捷键只能表达翻转，表达不了「一律设为显示」） */
-      readonly on?: boolean | 'toggle';
-      /** 仅 `op: 'fontFlag'`：翻哪一个位 */
-      readonly bit?: FontBit;
-      /** 仅 `op: 'param'`：改哪一格数字（2.5 的参数四格 + 2.7 的采样 / 区间 / 深度）。面板各行各写自己那一格，不靠顺序猜 */
-      readonly field?: NumField;
-      readonly text?: string;
-      /**
-       * 控件里那一个值。`null` 只由「取样起点 / 终点」那两栏的空输入给出，意思是「这一格没填」
-       * （于是取宿主的整个定义域）——它不是一个数字，也就不许被读成 0。
-       */
-      readonly value?: number | string | null;
-      readonly style?: Partial<StyleRecord>;
-    }
+  | ObjectAction
   /** 页面级口径与运行模式（4.1 的演示模式、2.4 的吸附、2.5 的角度制…） */
   | { readonly kind: 'mode'; readonly mode: ModeName; readonly on?: boolean | 'toggle'; readonly value?: string | number }
   /** 动画播放器（2.15）。`id` 省略 = 全局控制；带 `id` 的那些只作用于一格 */
@@ -174,6 +185,10 @@ export type UiAction =
   /** 多页（2.11）：`index` 给 `goto`（第几格），`name` 给 `rename`（不带名字时是「想改名」这个意图，落点是对话框） */
   | { readonly kind: 'page'; readonly op: PageOp; readonly index?: number; readonly name?: string }
   | { readonly kind: 'history'; readonly op: 'undo' | 'redo' }
+  /** n 等分工具的份数（会话设置，默认 3）；只影响下一次等分构造 */
+  | { readonly kind: 'divisions'; readonly n: number }
+  /** 新手教学（首页「新手」板块与「帮助」菜单）：开 / 关 */
+  | { readonly kind: 'tutorial'; readonly op: TutorialOp }
   | { readonly kind: 'dialog'; readonly which: DialogName };
 
 /** 动作的种类，用于台账与测试断言（比整条动作打印出来好读） */
@@ -206,6 +221,10 @@ export function actionKey(action: UiAction): string {
       return `page:${action.op}`;
     case 'history':
       return `history:${action.op}`;
+    case 'divisions':
+      return 'divisions';
+    case 'tutorial':
+      return `tutorial:${action.op}`;
     case 'dialog':
       return `dialog:${action.which}`;
   }

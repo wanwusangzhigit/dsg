@@ -164,6 +164,12 @@ const FIXTURES: readonly Fixture[] = [
   { type: ObjType.PARALLEL, make: (k) => void k.noP(ObjType.PARALLEL, [k.C, k.line()]) },
   // branch=1 是尾部追加的非默认值，往返必须把它带回来（而不是被当成空 payload 丢掉）
   { type: ObjType.ANGLE_BISECTOR, make: (k) => void k.add({ type: ObjType.ANGLE_BISECTOR, value: { branch: 1 } }, [k.A, k.B, k.C]) },
+  // 截取长度：宿主线段 + 来源线段；等角射线：三点已知角 + 目标直线，branch=1 必须往返
+  { type: ObjType.CUT_POINT, make: (k) => void k.noP(ObjType.CUT_POINT, [k.segment(), k.noP(ObjType.SEGMENT, [k.C, k.D])]) },
+  { type: ObjType.EQUAL_ANGLE_RAY, make: (k) => void k.add({ type: ObjType.EQUAL_ANGLE_RAY, value: { branch: 1 } }, [k.A, k.B, k.C, k.line()]) },
+  // n 等分：线段宿主 + n/k；角宿主是三点，branch 必须往返
+  { type: ObjType.DIVIDE_POINT, make: (k) => void k.add({ type: ObjType.DIVIDE_POINT, value: { n: 3, k: 2 } }, [k.segment()]) },
+  { type: ObjType.DIVIDE_RAY, make: (k) => void k.add({ type: ObjType.DIVIDE_RAY, value: { n: 4, k: 3, branch: 1 } }, [k.A, k.B, k.C]) },
   { type: ObjType.CIRCLE_CP, make: (k) => void k.circle() },
   { type: ObjType.CIRCLE_CR, make: (k) => void k.noP(ObjType.CIRCLE_CR, [k.A, k.C]) },
   { type: ObjType.CIRCLE_3P, make: (k) => void k.noP(ObjType.CIRCLE_3P, [k.A, k.B, k.C]) },
@@ -196,6 +202,9 @@ const FIXTURES: readonly Fixture[] = [
   { type: ObjType.SIMSON_LINE, make: (k) => void k.noP(ObjType.SIMSON_LINE, [k.A, k.B, k.C, k.p(4.5, 1.5)]) },
   { type: ObjType.RADICAL_AXIS, make: (k) => void k.noP(ObjType.RADICAL_AXIS, [k.circle(), k.noP(ObjType.CIRCLE_CP, [k.C, k.D])]) },
   { type: ObjType.POLAR_LINE, make: (k) => void k.noP(ObjType.POLAR_LINE, [k.circle(), k.D]) },
+  // 切线：外点 + 圆；公切线：两个圆。branch=1 是尾部追加的非默认值，往返必须带回来
+  { type: ObjType.TANGENT_LINE, make: (k) => void k.add({ type: ObjType.TANGENT_LINE, value: { branch: 1 } }, [k.D, k.circle()]) },
+  { type: ObjType.COMMON_TANGENT, make: (k) => void k.add({ type: ObjType.COMMON_TANGENT, value: { branch: 1 } }, [k.circle(), k.noP(ObjType.CIRCLE_CP, [k.C, k.D])]) },
   // M8b：三个新类型都是空 payload，几何完全由 parents 决定
   { type: ObjType.EXCIRCLE, make: (k) => void k.noP(ObjType.EXCIRCLE, [k.A, k.B, k.C]) },
   { type: ObjType.BROCARD_FIRST, make: (k) => void k.noP(ObjType.BROCARD_FIRST, [k.A, k.B, k.C]) },
@@ -246,6 +255,15 @@ const FIXTURES: readonly Fixture[] = [
       const image = k.noP(ObjType.MIDPOINT, [k.A, k.D]);
       k.add({ type: ObjType.ITERATION, value: { depth: 4, depthSource: 0, initialCount: 1 } }, [k.A, image]);
     }
+  },
+  {
+    type: ObjType.TEXT,
+    make: (k) => void k.add({ type: ObjType.TEXT, value: { text: '直角三角形 \\(a^2+b^2=c^2\\)', anchor: { x: 2, y: 3 } } }, [])
+  },
+  {
+    type: ObjType.INK,
+    make: (k) =>
+      void k.add({ type: ObjType.INK, value: { points: [{ x: 0, y: 0 }, { x: 1.5, y: -2 }], color: 0x11223344, width: 0.25 } }, [])
   }
 ];
 

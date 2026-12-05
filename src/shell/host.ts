@@ -64,10 +64,19 @@ export interface ShellHost {
   readonly prefs: UiPrefs;
   /** 演示模式是界面状态，不是文档内容（不进 `.gsb`，也不进偏好） */
   readonly presentation: boolean;
+  /** n 等分工具的份数（会话设置）：工具表通过 `ToolDocs.divisions` 读它 */
+  readonly divisions: number;
+  /** 改 n 等分的份数。夹回 [2,20] 由实现负责，界面只提交用户填的数字 */
+  setDivisions(n: number): void;
   /** 唯一的行为入口：菜单项、面板行、右键项、快捷键、对话框确定按钮全部折到这里 */
   run(action: UiAction): void;
   /**
-   * 改文档的那条登记处（agents.md 第 6 章）。`actions.ts` 里每一处写操作都包在这一句里：
+   * 一次显式保存真的写出去了：外壳据此把这份文档记进「最近」并清掉未保存草稿。
+   * 打开与新建不走这里（它们本来就要换整份 `Document`）。
+   */
+  saved(name: string, bytes: Uint8Array): void;
+  /**
+   * 改文档的那条登记处（内部规范 第 6 章）。`actions.ts` 里每一处写操作都包在这一句里：
    * 前后快照由命令层拍，界面侧只负责说清「动了哪些格子」和「这一笔叫什么名字」。
    *
    * 撤销栈本身**不在接口上**：界面能问的只有「栈顶那一句是什么」与「走一格」，
@@ -117,12 +126,31 @@ export interface ShellHost {
   setPrefs(next: UiPrefs): void;
   /** 演示模式开关（隐藏菜单栏 / 面板 / 状态栏） */
   setPresentation(on: boolean): void;
+  /**
+   * 请求退出演示模式。有演示期间的改动就先弹「保存 / 不保存 / 取消」，没有则直接退出。
+   * 所有退出入口（菜单、F5、Esc、白板上的按钮）都必须走这里，不能直接 `setPresentation(false)`。
+   */
+  requestExitPresentation(): void;
+  /** 三选一的落点：保存 = 保留改动退出；不保存 = 回滚到进入演示时的检查点；取消 = 留在演示 */
+  confirmExitPresentation(choice: 'save' | 'discard' | 'cancel'): void;
+  /** 白板工具（编辑与演示共用）：画笔 / 橡皮 / 文字 / 选择 */
+  setBoardMode(mode: 'select' | 'pen' | 'eraser' | 'text'): void;
+  /** 打开就地文字 / 公式编辑器（不弹模态框）。`id` 省略 = 在 `point` 新建，给了 = 改那一条文本 */
+  openTextDialog(point: Vec2, id?: number): void;
+  /** 编辑器确定后的落点：新建或更新文本对象（坐标是世界坐标） */
+  commitText(point: Vec2, text: string, id?: number): void;
+  /** 新手教学（首页「新手」板块与「帮助」菜单）：开始 / 结束。分步推进由教学卡片自己管 */
+  startTutorial(): void;
+  stopTutorial(): void;
   /** 状态栏提示行：尚未接入的动作走这条，而不是静默（4.3 的「出错要能继续工作」） */
   notice(text: string): void;
   /** 换工具。`toolId` 查不到时由实现决定退到哪里，界面层不猜 */
   setTool(toolId: string): void;
   /** 打开对话框（4.1 的「文档属性 / 对象属性 / 快捷键」那几步的落点） */
-  openDialog(which: string, args?: { readonly ids?: readonly number[] }): void;
+  openDialog(
+    which: string,
+    args?: { readonly ids?: readonly number[]; readonly point?: Vec2; readonly id?: number; readonly text?: string }
+  ): void;
   /** 一次界面状态变化之后请求重画 + 面板同步 */
   refresh(): void;
   /** 写出侧的数据出口（M6）。见上面的 `ExportData`：只读，不含「打开」 */

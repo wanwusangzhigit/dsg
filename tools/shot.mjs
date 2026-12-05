@@ -68,8 +68,16 @@ async function main() {
     const { sessionId } = await cdp.send('Target.attachToTarget', { targetId, flatten: true });
     await cdp.send('Page.enable', {}, sessionId);
     await cdp.send('Runtime.enable', {}, sessionId);
+    // headless=new 会把窗口外框也算进 --window-size，内容区只剩 ~562px 高；
+    // 固定成 1000×700 的内容视口，下面的画布坐标才与旧环境一致
+    await cdp.send(
+      'Emulation.setDeviceMetricsOverride',
+      { width: 1000, height: 700, deviceScaleFactor: 1, mobile: false },
+      sessionId
+    );
 
     await navigate(cdp, sessionId, `${BASE}/web/index.html`);
+    await checkWelcomeStart(cdp, sessionId);
     await checkMedial(cdp, sessionId);
     await checkCircles(cdp, sessionId);
     await checkUi(cdp, sessionId);
@@ -84,7 +92,14 @@ async function main() {
     await checkTriangle(cdp, sessionId);
     await checkAdvanced(cdp, sessionId);
     await checkM8b(cdp, sessionId);
+    await checkCutAngle(cdp, sessionId);
+    await checkDivide(cdp, sessionId);
+    await checkCrossingClick(cdp, sessionId);
     await checkToolGroups(cdp, sessionId);
+    await checkPresentation(cdp, sessionId);
+    await checkTextMathDialog(cdp, sessionId);
+    await checkTutorial(cdp, sessionId);
+    await checkWelcomeDraft(cdp, sessionId);
 
     // 页面报错必须浮出来：白屏也能截出一张全黑的图，只比对像素是查不出「模块根本没跑起来」的
     const consoleErrors = await evaluate(cdp, sessionId, 'window.__errors ?? []').catch(() => []);
@@ -215,87 +230,144 @@ async function checkCircles(cdp, sessionId) {
  * 「面板真的画出来了」在 vitest 里只能查到 DOM 结构，这里查的是**那点一下到底有没有生效**。
  */
 async function checkUi(cdp, sessionId) {
-  // 中位三角形那一页：13 个对象，有可选中也可隐藏的点，属性面板与对象列表才有东西可改
+  // 中位三角形那一页：13 个对象，有可选中也可隐藏的点
   await evaluate(cdp, sessionId, '__app.scenario("medial", 0)');
   await shoot(cdp, sessionId, 'ui-0-initial');
 
   const zones = await layout(cdp, sessionId);
   check(
-    '4.5 的六条区带都在：8 个菜单 / 3 个面板开关 / 10 个工具 / 1 个页面标签 / 1 条状态栏',
-    zones.menus === 8 && zones.rail === 3 && zones.tools === 10 && zones.tabs === 1 && zones.strip === 1,
+    '区带：9 个菜单 / 7 个工具图标 / 1 个工具文件夹 / 1 个页面标签 / 1 条状态栏 / 右侧颜色与属性栏有行',
+    zones.menus === 9 && zones.tools === 7 && zones.folder === 1 && zones.tabs === 1 && zones.strip === 1 && zones.propsRows > 0,
     json(zones)
   );
   check(
-    `画布是主角：它比右列宽，右列只隔着一条分隔条贴着它（stage ${zones.stageW} px ｜ dock ${zones.dockW} px ｜ 间隙 ${zones.dockLeft - zones.stageRight} px）`,
-    zones.stageW > zones.dockW && zones.dockLeft >= zones.stageRight && zones.dockLeft - zones.stageRight <= 8,
+    `右栏下部列出全部 13 个已画出的对象（${zones.objectsRows} 行，${zones.objectsW}px 宽）`,
+    zones.objectsRows === 13 && zones.objectsW === zones.propsW,
     json(zones)
   );
   check(
-    '没有选择时属性面板给的是「页面属性」（而不是空面板或上一对象的残行）',
-    (await has(cdp, sessionId, '#props .row[data-row="page:showGrid"]')) && (await has(cdp, sessionId, '#props .row[data-row="page:docs"]')),
-    ''
+    `对象列表贴在画布底边（列表底部 ${zones.objectsBottom} / 画布底部 ${zones.stageBottom}），右栏上下两块不留空槽`,
+    Math.abs(zones.objectsBottom - zones.stageBottom) <= 1,
+    json(zones)
+  );
+  check(
+    `画布占满工具条与右栏之间的整行（stage ${zones.stageW} px ｜ 右栏 ${zones.propsW} px ｜ 窗口 ${zones.winW} px）`,
+    zones.stageW >= zones.winW - zones.propsW - 50 && zones.stageW <= zones.winW - zones.propsW,
+    json(zones)
   );
 
-  /* ------------------------------------------------- 偏好对话框：折叠项真改到布局 */
+  /* ------------------------------------------------------- 工具文件夹（截图式侧栏） */
+
+  await clickSel(cdp, sessionId, '#palette .tool-folder');
+  const folder = await evaluate(
+    cdp,
+    sessionId,
+    `(() => ({
+      heads: document.querySelectorAll('#pop .pop-group-head').length,
+      items: document.querySelectorAll('#pop .pop-item').length,
+      labels: [...document.querySelectorAll('#pop .pop-item .pop-label')].map((s) => s.textContent),
+      open: !document.getElementById('pop').hidden
+    }))()`
+  );
+  check(
+    `工具文件夹第一层是 13 个组菜单项（没有标题+长列表，${folder.items} 项）`,
+    folder.open && folder.heads === 0 && folder.items === 13 && ['线工具', '圆工具', '三角形的心', '度量', '变换'].every((t) => folder.labels.includes(t)),
+    json(folder)
+  );
+  await clickByText(cdp, sessionId, '#pop', '三角形的心');
+  const submenu = await evaluate(cdp, sessionId, `(() => ({
+    back: document.querySelectorAll('#pop .pop-back').length,
+    items: [...document.querySelectorAll('#pop .pop-item .pop-label')].map((s) => s.textContent)
+  }))()`);
+  check(
+    '点组进入第三级菜单：该组 11 条工具 + 返回上一层（不是展开一段列表）',
+    submenu.back === 1 && submenu.items.length === 11 && submenu.items.some((t) => t.startsWith('陪位点')),
+    json(submenu)
+  );
+  await clickByText(cdp, sessionId, '#pop', '陪位点');
+  const switched = await ui(cdp, sessionId);
+  check(
+    '从工具文件夹里点深层工具真的切过去了（不止「菜单里看得到」）',
+    switched.tool === 'symmedian-point' && (await evaluate(cdp, sessionId, 'document.getElementById("pop").hidden')) === true,
+    json({ tool: switched.tool })
+  );
+  await pressKey(cdp, sessionId, 'v', 'KeyV');
+
+  /* --------------------------------------------------- 右侧颜色与属性栏 + 对象属性对话框 */
 
   const a = await evaluate(cdp, sessionId, '__app.app.clientOfWorld({x:0,y:0})');
   await clickAt(cdp, sessionId, a.x, a.y);
   const picked = await ui(cdp, sessionId);
   check(`真鼠标点中顶点 A（世界 (0,0) → 客户端 ${json([Math.round(a.x), Math.round(a.y)])}），选择集变成 [1]`, json(picked.selection) === '[1]', json(picked.selection));
-  check('选中后属性面板换成那一对象的行（出现 visible-1 / locked-1）', (await has(cdp, sessionId, '#props .row[data-row="visible-1"]')) && (await has(cdp, sessionId, '#props .row[data-row="locked-1"]')), '');
+  check(
+    '右侧颜色与属性栏跟着选择集换成 #1 的常规与样式（含描边色、点样式等颜色行）',
+    (await has(cdp, sessionId, '#props .row[data-row="name-1"]')) &&
+      (await has(cdp, sessionId, '#props .row[data-row="visible-1"]')) &&
+      (await has(cdp, sessionId, '#props .row-color[data-row="stroke-1"]')),
+    JSON.stringify(picked.ui)
+  );
 
-  await clickSel(cdp, sessionId, '#props .row[data-row="visible-1"] input');
+  await clickSel(cdp, sessionId, '#menubar button[data-menu="edit"]');
+  await clickByText(cdp, sessionId, '#pop', '对象属性…');
+  check('编辑 › 对象属性… 打开对话框（右栏之外的深窄窗口备用入口）', (await ui(cdp, sessionId)).ui.dialog === 'objectProperties', String((await ui(cdp, sessionId)).ui.dialog));
+  check(
+    '对象属性对话框给出 visible-1 / locked-1 两行',
+    (await has(cdp, sessionId, '#dialogs .row[data-row="visible-1"]')) && (await has(cdp, sessionId, '#dialogs .row[data-row="locked-1"]')),
+    ''
+  );
+
+  await clickSel(cdp, sessionId, '#dialogs .row[data-row="visible-1"] input');
   const hidden = await ui(cdp, sessionId);
-  check('在面板上点「可见」那一下真的写进了文档（#1 visible=false）', objOf(hidden, 1).visible === false, json(objOf(hidden, 1)));
+  check('在对象属性里点「可见」那一下真的写进了文档（#1 visible=false）', objOf(hidden, 1).visible === false, json(objOf(hidden, 1)));
   check('隐藏的点退出显示列表（point 层少一笔，不是只改了个位）', hidden.layers.point < picked.layers.point, json(picked.layers) + ' → ' + json(hidden.layers));
+  check('右栏对象列表里那一行仍在，只是标成已隐藏（清单是隐藏对象的退路）', await has(cdp, sessionId, '#objects .obj-row[data-obj="1"].off'), '');
 
-  // 第二次点的是**同一个 DOM 节点**：勾选框留着焦点，#93 因此跳过了重建，这一行携带的动作还是上一帧那份。
-  // 于是这一下真正验的是 #94——开关的动作必须现读模型，不能烤「当前值的反面」
-  await clickSel(cdp, sessionId, '#props .row[data-row="visible-1"] input');
+  // 隐藏会把它移出选择集（3.3 的同一套判据），对话框因此回到「没有选中对象」
+  await pressKey(cdp, sessionId, 'Escape', 'Escape');
+  await clickSel(cdp, sessionId, '#menubar button[data-menu="display"]');
+  // 显示菜单已按语义分组，「显示隐藏对象」住在「对象显示」子菜单里
+  await clickByText(cdp, sessionId, '#pop', '对象显示');
+  await clickByText(cdp, sessionId, '#pop', '显示隐藏对象');
   const shown = await ui(cdp, sessionId);
-  check('再点一次恢复可见（这一行是真开关，不是单向按钮）', objOf(shown, 1).visible === true && shown.layers.point === picked.layers.point, json(shown.layers));
+  check('显示 › 显示隐藏对象 在没有选择时把隐藏对象召回来（菜单退路）', objOf(shown, 1).visible === true && shown.layers.point === picked.layers.point, json(shown.layers));
 
-  /* ------------------------------------------------------- 对象列表（4.5 右下面板） */
+  // 对象列表的两只按钮：眼睛管可见，锁管锁定。隐藏后那一行不消失，再点一下就回来
+  await clickSel(cdp, sessionId, '#objects .obj-row[data-obj="1"] .obj-eye');
+  const listedHidden = await ui(cdp, sessionId);
+  check(
+    '对象列表的眼睛按钮把 #1 隐藏（文档位与图层同时变）',
+    objOf(listedHidden, 1).visible === false && listedHidden.ui.objectsHidden === 1,
+    json({ visible: objOf(listedHidden, 1).visible, ui: listedHidden.ui })
+  );
+  await clickSel(cdp, sessionId, '#objects .obj-row[data-obj="1"] .obj-eye');
+  const listedShown = await ui(cdp, sessionId);
+  check(
+    '再点一下眼睛就把它召回来（隐藏对象不必在画布上瞎摸）',
+    objOf(listedShown, 1).visible === true && listedShown.layers.point === picked.layers.point && listedShown.ui.objectsHidden === 0,
+    json({ visible: objOf(listedShown, 1).visible, hidden: listedShown.ui.objectsHidden })
+  );
 
-  const listRows = await evaluate(cdp, sessionId, 'document.querySelectorAll("#objects .obj").length');
-  check('对象列表 13 行，一行一个对象', listRows === 13, `${listRows}`);
-  await clickSel(cdp, sessionId, '#objects .obj[data-id="6"] .obj-name');
-  const listed = await ui(cdp, sessionId);
-  check('点列表里 #6 那一行 → 选择集变成 [6]（列表与画布点选同一个入口）', json(listed.selection) === '[6]', json(listed.selection));
+  // 点行 = 选中（清单与选择集同一本账）；Shift 点 = 加选
+  await clickSel(cdp, sessionId, '#objects .obj-row[data-obj="3"]');
+  const listedPick = await ui(cdp, sessionId);
+  check('点对象列表的一行就把那个对象选上', json(listedPick.selection) === '[3]', json(listedPick.selection));
+  await clickSel(cdp, sessionId, '#objects .obj-row[data-obj="5"]', 'left', MOD.shift);
+  const listedAdd = await ui(cdp, sessionId);
+  check('Shift 点第二行是加选而不是替换', json(listedAdd.selection) === '[3,5]', json(listedAdd.selection));
+  await evaluate(cdp, sessionId, '__app.app.run({kind:"selection",op:"none"})');
 
-  /* -------------------------------------------------- 4.2 折叠 → 重启 → 布局还在 */
+  /* ------------------------------------- 4.2 的重置退路：先藏一条区带，再用菜单还原 */
 
-  const before = await layout(cdp, sessionId);
-  // 折叠的落点在「偏好设置…」：图标栏那一下是 `panel:show`（单向，把隐藏的面板召回来），
-  // 而 4.2 的折叠是一种布局状态，不是显隐——用错了控件这条断言会假绿
   await clickSel(cdp, sessionId, '#menubar button[data-menu="file"]');
   await clickByText(cdp, sessionId, '#pop', '偏好设置');
-  await clickSel(cdp, sessionId, '#dialogs .row[data-row="pref:tools:collapsed"] input');
-  // 「改了没反应」的字段必须自己说清楚：能选、选完布局不动的下拉框比少一格控件坏得多（#97）
-  const inert = await evaluate(
-    cdp,
-    sessionId,
-    `(() => { const row = (k) => document.querySelector('#dialogs .row[data-row="' + k + '"]'); const why = (k) => { const s = row(k).querySelector('.disabled'); return s === null ? '' : s.textContent; }; return { dockSelect: row('pref:properties:dock').querySelector('select') !== null, dockWhy: why('pref:tools:dock'), toolsHInput: row('pref:tools:height').querySelector('input') !== null, propsHInput: row('pref:properties:height').querySelector('input') !== null }; })()`
-  );
-  check(
-    '偏好设置里无效字段是「带理由的只读行」而不是活控件，有效的（属性面板高）仍是输入框',
-    !inert.dockSelect && !inert.toolsHInput && inert.propsHInput && inert.dockWhy.includes('区带'),
-    json(inert)
-  );
+  await clickSel(cdp, sessionId, '#dialogs .row[data-row="pref:chrome:statusbar"] input');
   await pressKey(cdp, sessionId, 'Escape', 'Escape');
   await settle(cdp, sessionId);
-  const folded = await layout(cdp, sessionId);
-  check(`偏好设置里的「折叠成图标栏」菜单可达，画布从 ${before.stageW} px 宽到 ${folded.stageW} px`, folded.foldedTools && folded.stageW >= before.stageW + 100, json({ a: before.stageW, b: folded.stageW }));
-  await shoot(cdp, sessionId, 'ui-1-tools-folded');
+  const hiddenBand = await layout(cdp, sessionId);
+  check('偏好设置里的「状态栏」关掉之后整条收起', hiddenBand.stripHidden === true, json(hiddenBand));
 
-  await navigate(cdp, sessionId, `${BASE}/web/index.html`);
-  await evaluate(cdp, sessionId, 'new Promise(r => requestAnimationFrame(() => requestAnimationFrame(r)))');
-  const reloaded = await layout(cdp, sessionId);
-  check('重新加载页面（= 验收 11 的「重启应用」）后工具栏仍是折叠的', reloaded.foldedTools === true, json(reloaded));
-
-  // 「重置界面布局」走菜单：显示 › 重置界面布局。它同时是上面那次折叠的收尾
   await clickSel(cdp, sessionId, '#menubar button[data-menu="display"]');
-  // 菜单自己得整个落在视口里：这一支有 23 项、比窗口还高，不夹一下底部那几项就画在屏幕外，
+  // 菜单自己得整个落在视口里：这一支比窗口还高，不夹一下底部那几项就画在屏幕外，
   // 「菜单项够不着」在那台机器上就成了假话（视口高度属运行环境，脚本里也不写死，量给你看）
   const popFit = await evaluate(
     cdp,
@@ -313,9 +385,9 @@ async function checkUi(cdp, sessionId) {
   // 提示语是「这条动作真的落地了」的直接证据：宽度没变时分不清是路径断了还是布局没反应
   const resetNotice = String((await ui(cdp, sessionId)).notice);
   check(
-    '显示 › 重置界面布局 菜单可达，且真的把折叠状态还原了（4.2 的退路）',
-    !reset.foldedTools && reset.stageW === before.stageW && resetNotice.includes('布局已重置'),
-    json({ was: before.stageW, now: reset.stageW, folded: reset.foldedTools, notice: resetNotice })
+    '显示 › 重置界面布局 菜单可达，且真的把藏起来的状态栏召回来了（4.2 的退路）',
+    !reset.stripHidden && resetNotice.includes('布局已重置'),
+    json({ stripHidden: reset.stripHidden, notice: resetNotice })
   );
 
   /* --------------------------------------------- 4.2 的区带开关：关掉不留空槽，也不许把自己关死 */
@@ -333,10 +405,10 @@ async function checkUi(cdp, sessionId) {
     off.stripHidden && off.menubarHidden && off.stageH >= band.stageH + 40 && off.stageBottom <= off.winH,
     json({ h: [band.stageH, off.stageH], bottom: [band.stageBottom, off.stageBottom], winH: off.winH })
   );
-  check('菜单栏没了的时候图标栏露出齿轮：偏好设置与重置布局都住在菜单栏里，没有它就成了关得掉、回不来', off.gearShown === true, json({ gear: off.gearShown, rail: off.rail }));
+  check('菜单栏没了的时候工具条露出齿轮：偏好设置与重置布局都住在菜单栏里，没有它就成了关得掉、回不来', off.gearShown === true, json({ gear: off.gearShown }));
 
   // 齿轮 → 偏好设置 → 把两条勾回来。这一步验的是「退路真的通」，不是「CSS 里有个齿轮」
-  await clickSel(cdp, sessionId, '#rail .rail-prefs');
+  await clickSel(cdp, sessionId, '#palette .rail-prefs');
   await clickSel(cdp, sessionId, '#dialogs .row[data-row="pref:chrome:statusbar"] input');
   await clickSel(cdp, sessionId, '#dialogs .row[data-row="pref:chrome:menubar"] input');
   await pressKey(cdp, sessionId, 'Escape', 'Escape');
@@ -351,9 +423,10 @@ async function checkUi(cdp, sessionId) {
   /* ----------------------------------------------------------- 对话框（卡片是模型的投影） */
 
   await evaluate(cdp, sessionId, '__app.scenario("medial", 0)');
-  await clickSel(cdp, sessionId, '#props .row[data-row="page:docs"] button');
+  await clickSel(cdp, sessionId, '#menubar button[data-menu="edit"]');
+  await clickByText(cdp, sessionId, '#pop', '文档属性…');
   const card = await ui(cdp, sessionId);
-  check('从面板上的「文档属性…」真开出对话框（dialog=documentOptions）', card.ui.dialog === 'documentOptions', String(card.ui.dialog));
+  check('从「编辑 › 文档属性…」真开出对话框（dialog=documentOptions）', card.ui.dialog === 'documentOptions', String(card.ui.dialog));
   check('遮罩层此时不 hidden（空遮罩若可见会吃掉整块画布，反过来它得跟着卡片走）', (await evaluate(cdp, sessionId, 'document.getElementById("dialogs").hidden')) === false, '');
   const cardRows = await evaluate(cdp, sessionId, 'document.querySelectorAll("#dialogs .row").length');
   check(`对话框里的表单是真的画出来了（${cardRows} 行）`, cardRows >= 5, `${cardRows}`);
@@ -376,9 +449,9 @@ async function checkUi(cdp, sessionId) {
   const motion = await evaluate(
     cdp,
     sessionId,
-    '({ root: getComputedStyle(document.getElementById("app")).transitionProperty, dock: getComputedStyle(document.getElementById("props")).transitionProperty, ms: getComputedStyle(document.documentElement).getPropertyValue("--motion").trim() })'
+    '({ root: getComputedStyle(document.getElementById("app")).transitionProperty, ms: getComputedStyle(document.documentElement).getPropertyValue("--motion").trim() })'
   );
-  check('面板展开有 150–200ms 的过渡（4.4 的「克制」写成 CSS 变量，不在 JS 里第二遍）', motion.ms === '180ms' && motion.root.includes('grid-template-columns') && motion.dock.includes('flex-basis'), json(motion));
+  check('区带收放有 150–200ms 的过渡（4.4 的「克制」写成 CSS 变量，不在 JS 里第二遍）', motion.ms === '180ms' && motion.root.includes('grid-template-rows'), json(motion));
 
   /* --------------------------------------------------------------- 演示模式（4.1 第 10 项） */
 
@@ -940,6 +1013,8 @@ async function checkAnimation(cdp, sessionId) {
   /* ------------------------------------------------------------- 「动画…」对话框：菜单真开得出 */
 
   await clickSel(cdp, sessionId, '#menubar button[data-menu="display"]');
+  // 显示菜单已按语义分组，「动画…」住在「动画」子菜单里
+  await clickByText(cdp, sessionId, '#pop', '动画');
   await clickByText(cdp, sessionId, '#pop', '动画…');
   const card = await ui(cdp, sessionId);
   check('显示 → 「动画…」菜单真开出对话框（2.15 的逐格配置按 #87 只走这一条路）', card.ui.dialog === 'animate', String(card.ui.dialog));
@@ -1010,14 +1085,17 @@ async function checkParameter(cdp, sessionId) {
   const madeLabel = await evaluate(cdp, sessionId, '__app.app.undoLabel()');
   check('构造那一下在撤销栈上占了一格（这是修改型操作，与拖动不同类）', String(madeLabel).includes('参数'), String(madeLabel));
 
-  /* ------------------------------------------------- ③ 面板那四格与画布同源 */
+  /* ------------------------------------------------- ③ 对象属性那四格与画布同源 */
 
-  const rowKeys = await evaluate(cdp, sessionId, "[...document.querySelectorAll('#props .row')].map((el) => el.dataset.row)");
+  await clickSel(cdp, sessionId, '#menubar button[data-menu="edit"]');
+  await clickByText(cdp, sessionId, '#pop', '对象属性…');
+  const rowKeys = await evaluate(cdp, sessionId, "[...document.querySelectorAll('#dialogs .row')].map((el) => el.dataset.row)");
   check(
-    '属性面板给出那四格，行号按字段而非按顺序认（值 / 最小值 / 最大值 / 步长）',
+    '对象属性对话框给出那四格，行号按字段而非按顺序认（值 / 最小值 / 最大值 / 步长）',
     ['value', 'min', 'max', 'step'].every((f) => rowKeys.includes(`param-${f}-${pid}`)),
     json(rowKeys.filter((k) => k.startsWith('param-')))
   );
+  await pressKey(cdp, sessionId, 'Escape', 'Escape');
 
   /* ---------------------------------------------------- ④ 真鼠标拖那条轨道 */
 
@@ -1073,8 +1151,11 @@ async function checkParameter(cdp, sessionId) {
   const undid = await ui(cdp, sessionId);
   check('Ctrl+Z 装回按下之前那个 1：撤销的是 payload 那一格，对象与编号都还在（3.2）', near(valueOf(undid, pid).values[0], 1) && ofType(undid, PARAMETER).length === 1, json(valueOf(undid, pid)));
   await dispatchSelect(cdp, sessionId, [pid]);
-  const rowValue = await evaluate(cdp, sessionId, `document.querySelector('#props .row[data-row="param-value-${pid}"] input')?.value ?? null`);
-  check('面板「值」那一格与画布上是同一个数：两处都读求值结果，没有第二套真值（#29）', rowValue === '1', String(rowValue));
+  await clickSel(cdp, sessionId, '#menubar button[data-menu="edit"]');
+  await clickByText(cdp, sessionId, '#pop', '对象属性…');
+  const rowValue = await evaluate(cdp, sessionId, `document.querySelector('#dialogs .row[data-row="param-value-${pid}"] input')?.value ?? null`);
+  check('对象属性「值」那一格与画布上是同一个数：两处都读求值结果，没有第二套真值（#29）', rowValue === '1', String(rowValue));
+  await pressKey(cdp, sessionId, 'Escape', 'Escape');
 
   /* ------------------------------------------- ⑥ 区间倒转：求值判无效，界面不崩 */
 
@@ -1115,19 +1196,25 @@ async function checkM5E2(cdp, sessionId) {
     json({ locus, iter, param, locusState: stateOf(locus), iterState: stateOf(iter) })
   );
 
-  /* ------------------------------------------- ① 构造参数行进属性面板，改一格真的写回 */
+  /* ------------------------------------------- ① 构造参数行进对象属性对话框，改一格真的写回 */
 
   await dispatchSelect(cdp, sessionId, [locus]);
-  const rowKeys = await evaluate(cdp, sessionId, "[...document.querySelectorAll('#props .row')].map((el) => el.dataset.row)");
+  await clickSel(cdp, sessionId, '#menubar button[data-menu="edit"]');
+  await clickByText(cdp, sessionId, '#pop', '对象属性…');
+  const rowKeys = await evaluate(cdp, sessionId, "[...document.querySelectorAll('#dialogs .row')].map((el) => el.dataset.row)");
   check(
-    '轨迹的三格构造参数进了属性面板（采样段数 / 取样起点 / 取样终点）',
+    '轨迹的三格构造参数进了对象属性（采样段数 / 取样起点 / 取样终点）',
     ['sampleCount', 'tMin', 'tMax'].every((f) => rowKeys.includes(`param-${f}-${locus}`)),
     json(rowKeys.filter((k) => k?.startsWith('param-')))
   );
+  await pressKey(cdp, sessionId, 'Escape', 'Escape');
   await evaluate(cdp, sessionId, `__app.app.run(${json({ kind: 'object', op: 'param', ids: [locus], field: 'sampleCount', value: 42 })})`);
-  const shown = await evaluate(cdp, sessionId, `document.querySelector('#props .row[data-row="param-sampleCount-${locus}"] input')?.value ?? null`);
+  await clickSel(cdp, sessionId, '#menubar button[data-menu="edit"]');
+  await clickByText(cdp, sessionId, '#pop', '对象属性…');
+  const shown = await evaluate(cdp, sessionId, `document.querySelector('#dialogs .row[data-row="param-sampleCount-${locus}"] input')?.value ?? null`);
+  await pressKey(cdp, sessionId, 'Escape', 'Escape');
   const sampleLabel = await evaluate(cdp, sessionId, '__app.app.undoLabel()');
-  check('改采样段数：面板行读回 42，撤销条目报的是字段名（同一条 op:param 通路）', shown === '42' && String(sampleLabel).includes('采样段数'), json({ shown, sampleLabel }));
+  check('改采样段数：行读回 42，撤销条目报的是字段名（同一条 op:param 通路）', shown === '42' && String(sampleLabel).includes('采样段数'), json({ shown, sampleLabel }));
 
   /* ----------------------------------------------------- ② 迭代表不再是 M5 占位 */
 
@@ -1180,13 +1267,392 @@ async function checkM5E2(cdp, sessionId) {
     bowId !== undefined && bowGeom !== null && bowGeom.bow === true && (bowRep.layers['interior'] ?? 0) >= 2,
     json({ bowId, bowGeom, layers: bowRep.layers })
   );
-  await clickSel(cdp, sessionId, '#menubar button[data-menu="construct"]');
-  const bowMenuItem = await evaluate(cdp, sessionId, "[...document.querySelectorAll('#pop button')].some((b) => b.textContent.includes('弓形内部'))");
-  check('构造 → 弓形内部 菜单可达（这一项是 INTERIOR_TOOLS 的投影，不是手抄的菜单项）', bowMenuItem === true, String(bowMenuItem));
-  await pressKey(cdp, sessionId, 'Escape', 'Escape');
+  const bowLabels = await folderLabelsOf(cdp, sessionId, '弧与内部');
+  check(
+    '工具文件夹 → 弧与内部 → 弓形内部 可达（菜单栏构造只放基础构造，其余在「更多工具」里）',
+    bowLabels.includes('弓形内部'),
+    json(bowLabels)
+  );
 
   const errs = await evaluate(cdp, sessionId, 'window.__errors ?? []');
   check('这一整段没有一个未捕获错误（面板行、对话框、父项改写、口径落盘同走一条链）', json(errs) === '[]', json(errs));
+}
+
+/* ------------------------------------------------------- 验收：欢迎页与未保存缓存 */
+
+/** 启动先停在欢迎页：这是 VS Code 式入口，不是「进去以后再弹一个开始面板」 */
+async function checkWelcomeStart(cdp, sessionId) {
+  const start = await evaluate(
+    cdp,
+    sessionId,
+    `(() => {
+      const w = document.getElementById('welcome');
+      const text = document.getElementById('welcome-recent')?.textContent ?? '';
+      return {
+        open: w !== null && !w.hidden,
+        title: w?.querySelector('h1')?.textContent ?? '',
+        actions: [...w.querySelectorAll('.welcome-action:not([hidden])')].map((b) => b.textContent.trim()),
+        draft: !document.getElementById('welcome-draft').hidden,
+        empty: text.includes('还没有最近文档'),
+        refresh: (() => {
+          const b = document.querySelector('#welcome [data-welcome="refresh"]');
+          return b === null ? null : { label: b.textContent.trim(), visible: !b.hidden && b.offsetParent !== null };
+        })()
+      };
+    })()`
+  );
+  check(
+    '启动先停在欢迎页：标题 + 新建 / 打开 + 最近空态',
+    start.open && start.title === '几何画板' && start.actions.some((t) => t.includes('新建')) && start.actions.some((t) => t.includes('打开')) && start.draft === false && start.empty,
+    json(start)
+  );
+  check(
+    '欢迎页有常驻的「强制刷新获取最新代码」按钮（部署新版本后不用清站点数据）',
+    start.refresh !== null && start.refresh.visible === true && start.refresh.label.includes('强制刷新'),
+    json(start.refresh)
+  );
+  await shoot(cdp, sessionId, 'welcome-0-start');
+  await clickSel(cdp, sessionId, '#welcome [data-welcome="new"]');
+  const entered = await evaluate(
+    cdp,
+    sessionId,
+    '({ hidden: document.getElementById("welcome").hidden, objects: __app.app.report().objects.length })'
+  );
+  check('点「新建文档」进入画布，欢迎页收起', entered.hidden === true && entered.objects === 0, json(entered));
+}
+
+/**
+ * 未保存缓存：编辑后自动落一份草稿；重新打开时欢迎页给出「恢复」；
+ * 显式保存过的文档还应在「最近」里。
+ */
+async function checkWelcomeDraft(cdp, sessionId) {
+  await evaluate(cdp, sessionId, '__app.scenario("medial", 0)');
+  await sleep(1000);
+  const stored = await evaluate(
+    cdp,
+    sessionId,
+    `(() => ({
+      draft: localStorage.getItem('dsg.draft.v1') !== null,
+      recent: (() => { try { const v = JSON.parse(localStorage.getItem('dsg.recent.v1') ?? '[]'); return Array.isArray(v) ? v.length : 0; } catch { return 0; } })()
+    }))()`
+  );
+  check('编辑停下来后自动写入未保存缓存', stored.draft === true, json(stored));
+  check('显式保存过的文档进入「最近」', stored.recent >= 1, json(stored));
+
+  await cdp.send('Page.reload', {}, sessionId);
+  await sleep(700);
+  await waitFor(cdp, sessionId, 'typeof __app !== "undefined" && !document.getElementById("welcome").hidden');
+  const reopened = await evaluate(
+    cdp,
+    sessionId,
+    `(() => ({
+      draft: !document.getElementById('welcome-draft').hidden,
+      meta: document.querySelector('#welcome-draft .welcome-meta')?.textContent ?? '',
+      recent: document.querySelectorAll('#welcome-recent button').length
+    }))()`
+  );
+  check(
+    '重新打开时欢迎页给出「恢复未保存的缓存」（带对象数与时间）',
+    reopened.draft === true && /个对象/.test(reopened.meta),
+    json(reopened)
+  );
+  check('「最近」列出保存过的文档', reopened.recent >= 1, json(reopened));
+  await shoot(cdp, sessionId, 'welcome-1-restore');
+
+  await clickSel(cdp, sessionId, '#welcome-draft');
+  await waitFor(cdp, sessionId, 'document.getElementById("welcome").hidden');
+  const restored = await evaluate(
+    cdp,
+    sessionId,
+    '({ objects: __app.app.report().objects.length, draft: localStorage.getItem("dsg.draft.v1") })'
+  );
+  check('恢复缓存后文档回填，草稿被消费掉（不会反复提示）', restored.objects >= 13 && restored.draft === null, json(restored));
+
+  // 首页「清空缓存」：再开一次欢迎页（最近还在），点掉之后两本缓存都应归零、入口自己收起
+  await cdp.send('Page.reload', {}, sessionId);
+  await sleep(700);
+  await waitFor(cdp, sessionId, 'typeof __app !== "undefined" && !document.getElementById("welcome").hidden');
+  const beforeClear = await evaluate(
+    cdp,
+    sessionId,
+    `(() => ({
+      clear: !document.querySelector('#welcome [data-welcome="clear"]').hidden,
+      recent: document.querySelectorAll('#welcome-recent button').length
+    }))()`
+  );
+  check('有缓存时欢迎页显示「清空缓存」', beforeClear.clear === true, json(beforeClear));
+
+  await clickSel(cdp, sessionId, '#welcome [data-welcome="clear"]');
+  const cleared = await evaluate(
+    cdp,
+    sessionId,
+    `(() => ({
+      draft: localStorage.getItem('dsg.draft.v1'),
+      recent: localStorage.getItem('dsg.recent.v1'),
+      draftButton: !document.getElementById('welcome-draft').hidden,
+      recentButtons: document.querySelectorAll('#welcome-recent button').length,
+      empty: (document.getElementById('welcome-recent').textContent ?? '').includes('还没有最近文档'),
+      clear: !document.querySelector('#welcome [data-welcome="clear"]').hidden
+    }))()`
+  );
+  check(
+    '点「清空缓存」清掉草稿与最近，并收起入口',
+    cleared.draft === null &&
+      cleared.recent === null &&
+      cleared.draftButton === false &&
+      cleared.recentButtons === 0 &&
+      cleared.empty === true &&
+      cleared.clear === false,
+    json(cleared)
+  );
+  await shoot(cdp, sessionId, 'welcome-2-cleared');
+}
+
+/* ------------------------------------------------------- 验收：演示模式（4.1 / 2.12） */
+
+/**
+ * 演示模式的三条承诺：只留拖点与书写、按窗口等比放大、退出还原。
+ *
+ * 断言分成两层：`scale`/`ink`/`presentation` 查状态；`canvas.width / getBoundingClientRect()`
+ * 查像素——画布 CSS 变高而 backing store 没变时，浏览器会把位图竖着拉长，
+ * 这类错只有把两组尺寸放在一起比才看得见。
+ */
+async function checkPresentation(cdp, sessionId) {
+  await evaluate(cdp, sessionId, '__app.scenario("medial", 0)');
+  await pressKey(cdp, sessionId, 'Escape', 'Escape');
+  const before = await ui(cdp, sessionId);
+  const scale0 = before.viewport.scale;
+
+  await pressKey(cdp, sessionId, 'F5', 'F5');
+  await waitFor(cdp, sessionId, '__app.app.presentation === true');
+  await waitFor(
+    cdp,
+    sessionId,
+    `(() => {
+      const r = document.getElementById('board').getBoundingClientRect();
+      return Math.abs(r.width - window.innerWidth) <= 1 && Math.abs(r.height - window.innerHeight) <= 1;
+    })()`
+  );
+  const pres = await evaluate(
+    cdp,
+    sessionId,
+    `(() => {
+      const c = document.getElementById('board');
+      const r = c.getBoundingClientRect();
+      const vp = __app.app.page.viewport;
+      return {
+        cw: r.width, ch: r.height, bw: c.width, bh: c.height,
+        winW: window.innerWidth, winH: window.innerHeight,
+        scale: vp.scale, tool: __app.app.report().tool,
+        on: __app.app.report().ui.presentation,
+        panelHidden: getComputedStyle(document.getElementById('side')).display === 'none',
+        toolsHidden: getComputedStyle(document.getElementById('palette')).display === 'none'
+      };
+    })()`
+  );
+  check(
+    '演示模式：菜单/工具栏/右栏/状态栏全收起，画布铺满窗口',
+    pres.on === true && pres.panelHidden && pres.toolsHidden && Math.abs(pres.cw - pres.winW) <= 1 && Math.abs(pres.ch - pres.winH) <= 1,
+    json(pres)
+  );
+  check(
+    `演示模式按窗口等比放大（scale ${scale0.toFixed(3)} → ${pres.scale.toFixed(3)}），backing store 与 CSS 同比例、不拉伸`,
+    pres.scale > scale0 + 1e-9 && Math.abs(pres.bw / pres.bh - pres.cw / pres.ch) < 0.01,
+    json({ scale0, pres })
+  );
+  check('进入演示模式自动切到选择工具（只有拖点可用）', pres.tool === 'select', String(pres.tool));
+  await shoot(cdp, sessionId, 'presentation-0-enter');
+
+  await pressKey(cdp, sessionId, 'c', 'KeyC');
+  const toolAfterKey = await evaluate(cdp, sessionId, '__app.app.report().tool');
+  check('演示模式里快捷键换不了工具（按 C 仍是选择工具）', toolAfterKey === 'select', String(toolAfterKey));
+
+  const draw = async (x0, y0, x1, y1) => {
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: x0, y: y0, button: 'left', clickCount: 1, buttons: 1 }, sessionId);
+    for (let i = 1; i <= 6; i++) {
+      await cdp.send(
+        'Input.dispatchMouseEvent',
+        { type: 'mouseMoved', x: Math.round(x0 + ((x1 - x0) * i) / 6), y: Math.round(y0 + ((y1 - y0) * i) / 6), button: 'left', buttons: 1 },
+        sessionId
+      );
+    }
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: x1, y: y1, button: 'left', clickCount: 1, buttons: 0 }, sessionId);
+  };
+
+  /* 白板工具条：选择 / 笔 / 橡皮 / 撤销，默认选择档 */
+  const wbBar = await evaluate(
+    cdp,
+    sessionId,
+    `(() => ({
+      hidden: document.getElementById('whiteboard').hidden,
+      buttons: document.querySelectorAll('#whiteboard [data-wb]').length,
+      palette: !document.getElementById('wb-palette').hidden,
+      mode: __app.app.report().ui.wbMode
+    }))()`
+  );
+  check(
+    '演示模式底部出现白板工具条（选择 / 笔 / 橡皮 / 文字 / 撤销 / 退出），默认停在选择档',
+    wbBar.hidden === false && wbBar.buttons === 6 && wbBar.palette === false && wbBar.mode === 'select',
+    json(wbBar)
+  );
+
+  // 选择档：空白处拖动不写字，只有落在点上才拖得动
+  await draw(700, 600, 772, 564);
+  const selectDrag = await evaluate(cdp, sessionId, '__app.app.report().ui.ink');
+  check('选择档空白拖动不写字（这一档只允许拖点）', selectDrag === 0, String(selectDrag));
+
+  // 点「笔」：进入书写并展开色板
+  await clickSel(cdp, sessionId, '#whiteboard [data-wb="pen"]');
+  const penState = await evaluate(
+    cdp,
+    sessionId,
+    '({ mode: __app.app.report().ui.wbMode, palette: !document.getElementById("wb-palette").hidden, pressed: document.querySelector(\'#whiteboard [data-wb="pen"]\').getAttribute("aria-pressed") })'
+  );
+  check('点「笔」进入书写档并展开色板（选中态是绿色）', penState.mode === 'pen' && penState.palette === true && penState.pressed === 'true', json(penState));
+
+  await clickSel(cdp, sessionId, '#whiteboard [data-wb-color="#2f6fd0"]');
+  await clickSel(cdp, sessionId, '#whiteboard [data-wb-width="7"]');
+  const inkStyle = await evaluate(cdp, sessionId, '({ color: __app.app.report().ui.inkColor, width: __app.app.report().ui.inkWidth })');
+  check('色板与粗细能改：蓝色 + 粗笔', inkStyle.color === '#2f6fd0' && inkStyle.width === 7, json(inkStyle));
+  await shoot(cdp, sessionId, 'presentation-0-palette');
+
+  await draw(700, 600, 772, 564);
+  await waitFor(cdp, sessionId, '__app.app.report().ui.ink >= 1');
+  const stroke = await evaluate(
+    cdp,
+    sessionId,
+    `(() => {
+      const it = __app.app.page.items().find((i) => i.geometry?.kind === 'ink');
+      if (it === undefined) return null;
+      const g = it.geometry;
+      return {
+        color: '#' + ((g.color >>> 8) & 0xffffff).toString(16).padStart(6, '0'),
+        width: g.width * __app.app.page.viewport.scale,
+        points: g.points.length
+      };
+    })()`
+  );
+  const inkCount = await evaluate(cdp, sessionId, '__app.app.report().ui.ink');
+  await shoot(cdp, sessionId, 'presentation-0-ink');
+  check(
+    '书写的颜色与粗细跟着色板落进笔迹对象（笔记随文档保存，退出时才能选保存）',
+    inkCount === 1 && stroke !== null && stroke.color === '#2f6fd0' && Math.abs(stroke.width - 7) < 0.01 && stroke.points > 1,
+    json({ inkCount, stroke })
+  );
+
+  await clickSel(cdp, sessionId, '#whiteboard [data-wb="undo"]');
+  await waitFor(cdp, sessionId, '__app.app.report().ui.ink === 0');
+  const undoState = await evaluate(cdp, sessionId, '({ ink: __app.app.report().ui.ink, disabled: document.querySelector(\'#whiteboard [data-wb="undo"]\').disabled })');
+  check('「撤销」撤掉刚才那一笔，撤到检查点后按钮变灰', undoState.ink === 0 && undoState.disabled === true, json(undoState));
+
+  // 两笔 → 橡皮（默认整笔）擦掉其中一笔
+  await draw(700, 600, 772, 564);
+  await draw(150, 560, 230, 600);
+  await waitFor(cdp, sessionId, '__app.app.report().ui.ink === 2');
+  await clickSel(cdp, sessionId, '#whiteboard [data-wb="eraser"]');
+  const eraserPanel = await evaluate(
+    cdp,
+    sessionId,
+    `(() => ({
+      open: !document.getElementById('wb-eraser').hidden,
+      mode: __app.app.report().ui.wbEraseMode,
+      strokePressed: document.querySelector('#wb-eraser [data-wb-erase="stroke"]').getAttribute('aria-pressed'),
+      palette: !document.getElementById('wb-palette').hidden,
+      hint: document.querySelectorAll('#wb-eraser .wb-eraser-hint').length
+    }))()`
+  );
+  check(
+    '「橡皮」展开：整笔/像素两档、默认整笔，且没有「滑动清除笔迹」提示',
+    eraserPanel.open === true && eraserPanel.mode === 'stroke' && eraserPanel.strokePressed === 'true' && eraserPanel.palette === false && eraserPanel.hint === 0,
+    json(eraserPanel)
+  );
+  await draw(736, 582, 736, 582);
+  const afterErase = await evaluate(cdp, sessionId, '__app.app.report().ui.ink');
+  check('整笔擦除：碰到的那一笔整条消失（另一笔保留）', afterErase === 1, String(afterErase));
+
+  // 像素擦除：只挖掉经过的那一段，一条笔画断成两截
+  await clickSel(cdp, sessionId, '#whiteboard [data-wb="eraser"]');
+  await clickSel(cdp, sessionId, '#wb-eraser [data-wb-erase="pixel"]');
+  const pixelMode = await evaluate(cdp, sessionId, '__app.app.report().ui.wbEraseMode');
+  check('橡皮可以切到像素擦除', pixelMode === 'pixel', String(pixelMode));
+  await draw(190, 580, 190, 580);
+  const split = await evaluate(cdp, sessionId, `(() => ({
+    count: __app.app.report().ui.ink,
+    runs: __app.app.page.items().filter((i) => i.geometry?.kind === 'ink').map((i) => i.geometry.points.length)
+  }))()`);
+  check('像素擦除把一笔挖成两段（整笔擦除做不到）', split.count === 2 && split.runs.length === 2 && split.runs.every((n) => n > 2), json(split));
+
+  await clickSel(cdp, sessionId, '#whiteboard [data-wb="eraser"]');
+  await shoot(cdp, sessionId, 'presentation-0-eraser');
+  await clickSel(cdp, sessionId, '#wb-eraser [data-wb-clear]');
+  const pending = await evaluate(
+    cdp,
+    sessionId,
+    `(() => ({
+      ink: __app.app.report().ui.ink,
+      pending: __app.app.report().ui.wbClearPending,
+      label: document.querySelector('#wb-eraser [data-wb-clear]').textContent
+    }))()`
+  );
+  check(
+    '「一键清屏」第一次点击只进入确认态，笔迹还在',
+    pending.ink > 0 && pending.pending === true && pending.label.includes('确认'),
+    json(pending)
+  );
+  await clickSel(cdp, sessionId, '#wb-eraser [data-wb-clear]');
+  await waitFor(cdp, sessionId, '__app.app.report().ui.ink === 0');
+  const cleared = await evaluate(cdp, sessionId, '({ ink: __app.app.report().ui.ink, disabled: document.querySelector(\'#wb-eraser [data-wb-clear]\').disabled })');
+  check('确认后「一键清屏」清掉全部笔迹，清空后按钮变灰', cleared.ink === 0 && cleared.disabled === true, json(cleared));
+
+  // 回到选择档拖点：仍然可用，且拖动量按当前 scale 折算回世界坐标
+  await clickSel(cdp, sessionId, '#whiteboard [data-wb="select"]');
+  const point = await evaluate(
+    cdp,
+    sessionId,
+    `(() => {
+      const app = __app.app;
+      const vp = app.page.viewport;
+      const g = app.page.items().find((it) => it.id === 1).geometry;
+      return { x: g.p.x, y: g.p.y, sx: (g.p.x - vp.origin.x) * vp.scale, sy: (vp.origin.y - g.p.y) * vp.scale, scale: vp.scale };
+    })()`
+  );
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x: Math.round(point.sx), y: Math.round(point.sy), button: 'left', clickCount: 1, buttons: 1 }, sessionId);
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: Math.round(point.sx) + 40, y: Math.round(point.sy), button: 'left', buttons: 1 }, sessionId);
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: Math.round(point.sx) + 40, y: Math.round(point.sy), button: 'left', clickCount: 1, buttons: 0 }, sessionId);
+  const moved = await evaluate(cdp, sessionId, "__app.app.page.items().find((it) => it.id === 1).geometry.p.x");
+  const expect = point.x + 40 / point.scale;
+  check('演示模式里拖动点真的移动了（且只移动点，不改工具）', Math.abs(moved - expect) < 0.6, json({ before: point.x, moved, expect }));
+
+  await pressKey(cdp, sessionId, 'F5', 'F5');
+  // 演示期间动过文档（拖了点、写了又清掉笔迹），退出前必须先问三选一
+  await waitFor(cdp, sessionId, `__app.app.report().ui.dialog === 'presentExit'`);
+  const exitAsk = await evaluate(
+    cdp,
+    sessionId,
+    `(() => ({
+      dialog: __app.app.report().ui.dialog,
+      labels: [...document.querySelectorAll('#dialogs button')].map((b) => b.textContent)
+    }))()`
+  );
+  check(
+    '退出演示先问「保存 / 不保存 / 取消」，不直接退出',
+    exitAsk.dialog === 'presentExit' &&
+      ['保存改动并退出', '不保存（撤销演示期间的改动）', '取消'].every((t) => exitAsk.labels.includes(t)),
+    json(exitAsk)
+  );
+  await clickByText(cdp, sessionId, '#dialogs', '不保存（撤销演示期间的改动）');
+  await waitFor(cdp, sessionId, '__app.app.presentation === false');
+  const after = await evaluate(
+    cdp,
+    sessionId,
+    `(() => {
+      const c = document.getElementById('board');
+      const r = c.getBoundingClientRect();
+      return { scale: __app.app.page.viewport.scale, ink: __app.app.report().ui.ink, bw: c.width, bh: c.height, cw: r.width, ch: r.height, wbHidden: document.getElementById('whiteboard').hidden };
+    })()`
+  );
+  check('退出演示：相机还原、笔迹清空、白板工具条收起', Math.abs(after.scale - scale0) < 1e-9 && after.ink === 0 && after.wbHidden === true, json({ scale0, after }));
+  check('退出演示后画布仍不拉伸（backing store 与 CSS 同比例）', Math.abs(after.bw / after.bh - after.cw / after.ch) < 0.01, json(after));
 }
 
 /* ------------------------------------------------------- 验收：M6 写出侧（#126） */
@@ -1241,17 +1707,80 @@ async function checkM6Export(cdp, sessionId) {
     json({ svgLayers: svg.layers, nonzero })
   );
 
-  /* ⑤ 保存 .gsb：读回来逐字段对，再写回去逐字节对 */
+  /* ④.5 改对象属性 → 保存：数字样式行不能只改输入框，必须写进文档并进 .gsb。
+     这一条钉的是 row_control 的 `withValue`：样式动作若把新值放进 `value` 而 `style` 仍是旧值，
+     界面看着改了、保存出来还是原样（用户看到的就是「改了属性保存不了」） */
+  await pressKey(cdp, sessionId, 'Escape', 'Escape');
+  await dispatchSelect(cdp, sessionId, [1]);
+  const pointBefore = await evaluate(cdp, sessionId, '__app.app.page.styleOf(1).pointSize');
+  const edited = await evaluate(
+    cdp,
+    sessionId,
+    `(() => {
+      const input = document.querySelector('#props [data-row="pointSize-1"] input');
+      if (input === null) return false;
+      input.value = '7';
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+      return true;
+    })()`
+  );
+  const pointAfter = await evaluate(cdp, sessionId, '__app.app.page.styleOf(1).pointSize');
+  check('右栏「点大小」改成 7 后真的写进文档（不是只改了输入框）', edited === true && pointBefore !== 7 && pointAfter === 7, json({ pointBefore, pointAfter }));
+
+  // 下拉框给的是字符串 `"1"`；写回样式时必须还原成数字，否则保存时 u8 编码会抛 RangeError。
+  // 先 blur：属性面板在焦点还在输入框里时会推迟重建（正在打字），不 blur 就选不到 #3 的行
+  await evaluate(cdp, sessionId, 'document.activeElement?.blur()');
+  await dispatchSelect(cdp, sessionId, [3]);
+  const lineBefore = await evaluate(cdp, sessionId, '__app.app.page.styleOf(3).lineStyle');
+  const lineEdited = await evaluate(
+    cdp,
+    sessionId,
+    `(() => {
+      const select = document.querySelector('#props [data-row="lineStyle-3"] select');
+      if (select === null) return false;
+      select.value = '1';
+      select.dispatchEvent(new Event('change', { bubbles: true }));
+      return true;
+    })()`
+  );
+  const lineAfter = await evaluate(cdp, sessionId, '__app.app.page.styleOf(3).lineStyle');
+  check(
+    '「线型」下拉选虚线后写回的是数字 1（字符串会让 .gsb 的 u8 编码当场失败）',
+    lineEdited === true && lineBefore !== 1 && lineAfter === 1,
+    json({ lineBefore, lineAfter, type: typeof lineAfter })
+  );
+
+  // 标签行改的是 `text` 而不是 `value`：写成后者时输入框里的字永远落不进文档
+  await evaluate(cdp, sessionId, 'document.activeElement?.blur()');
+  await dispatchSelect(cdp, sessionId, [1]);
+  const labelEdited = await evaluate(
+    cdp,
+    sessionId,
+    `(() => {
+      const input = document.querySelector('#props [data-row="label-1"] input');
+      if (input === null) return false;
+      input.value = 'A′';
+      input.dispatchEvent(new Event('change', { bubbles: true }));
+      return true;
+    })()`
+  );
+  const labelAfter = await evaluate(cdp, sessionId, "__app.app.page.items().find((it) => it.id === 1).label");
+  check('右栏「标签文字」改成 A′ 后真的写进文档', labelEdited === true && labelAfter === 'A′', json({ labelEdited, labelAfter }));
+
+  /* ⑤ 保存 .dsg：读回来逐字段对，再写回去逐字节对 */
   await pressKey(cdp, sessionId, 'Escape', 'Escape');
   await clickSel(cdp, sessionId, '#menubar button[data-menu="file"]');
   await clickByText(cdp, sessionId, '#pop', '另存为');
   await clickSel(cdp, sessionId, '#dialogs [data-act="save-gsb"]');
   const gsb = await gsbInfo(cdp, sessionId);
   check(
-    '保存 .gsb：GSKB 头、read() 装回的页数与对象数、零 fault 都与当前文档一致',
+    '保存 .dsg：GSKB 头、read() 装回的页数与对象数、零 fault 都与当前文档一致',
     gsb.magic === 'GSKB' && gsb.faults === 0 && gsb.pages === rep0.page.count && gsb.objects === rep0.objects.length,
     json(gsb)
   );
+  check('改过的点大小随 .dsg 一起落盘（读回来还是 7）', gsb.pointSize === 7, json(gsb));
+  check('改过的线型随 .dsg 一起落盘（读回来还是数字 1）', gsb.lineStyle === 1, json(gsb));
+  check('改过的标签文字随 .dsg 一起落盘（读回来还是 A′）', gsb.label1 === 'A′', json(gsb));
   check('write(read(bytes)) 逐字节相等（第 9 章的往返口径在真浏览器里也成立）', gsb.roundtrip === true, json(gsb));
 
   /* ⑥ 复制为图片：共用编码器，权限没给也要说话 */
@@ -1296,6 +1825,12 @@ async function checkM6Open(cdp, sessionId) {
   const hasInput = await evaluate(cdp, sessionId, "document.querySelector('#dialogs input[data-field=\"gsb-file\"]') !== null");
   check('文件 › 打开… 菜单开出真对话框（标题 + 常驻 file input，不再是占位卡片）',
     dlg === 'open' && heading === '打开文档' && hasInput === true, json({ dlg, heading, hasInput }));
+  const accept = await evaluate(cdp, sessionId, `[
+    document.querySelector('#dialogs input[data-field="gsb-file"]')?.accept,
+    document.getElementById('welcome-file')?.accept
+  ].join('|')`);
+  check('打开对话框与欢迎页的文件选择器都只收 .dsg',
+    accept === '.dsg,application/octet-stream|.dsg,application/octet-stream', String(accept));
 
   /* ② 真实 File 往返：先造一格确定的撤销记录与一格碎片，再打开一份「改过页名」的字节 */
   const r = await evaluate(cdp, sessionId, `(async () => {
@@ -1320,7 +1855,7 @@ async function checkM6Open(cdp, sessionId) {
 
     const input = document.querySelector('#dialogs input[data-field="gsb-file"]');
     const dt = new DataTransfer();
-    dt.items.add(new File([bytes], 'roundtrip.gsb', { type: 'application/octet-stream' }));
+    dt.items.add(new File([bytes], 'roundtrip.dsg', { type: 'application/octet-stream' }));
     input.files = dt.files;
     input.dispatchEvent(new Event('change', { bubbles: true }));
     for (let i = 0; i < 100 && app.report().open === null; i++) await new Promise((r) => setTimeout(r, 20));
@@ -1331,7 +1866,7 @@ async function checkM6Open(cdp, sessionId) {
       after: { objects: after.objects.length, names: after.page.names, undo: app.undoLabel(), frag: app.fragment() !== null }
     };
   })()`);
-  check('打开 .gsb：对象数逐字段不变，且换过的页名真的进了新文档（不是「点了没反应」）',
+  check('打开 .dsg：对象数逐字段不变，且换过的页名真的进了新文档（不是「点了没反应」）',
     r.open?.ok === true && r.after.objects === r.before.objects && r.after.names[0] === 'M6-换过的页', json(r));
   check('换纸清时间线、但会话剪贴板仍在（#110 / #126）',
     r.before.frag === true && r.after.frag === true && r.before.undo !== null && r.after.undo === null,
@@ -1342,7 +1877,7 @@ async function checkM6Open(cdp, sessionId) {
     const app = __app.app;
     const input = document.querySelector('#dialogs input[data-field="gsb-file"]');
     const dt = new DataTransfer();
-    dt.items.add(new File([new Uint8Array([1, 2, 3, 4, 5])], 'bad.gsb'));
+    dt.items.add(new File([new Uint8Array([1, 2, 3, 4, 5])], 'bad.dsg'));
     input.files = dt.files;
     input.dispatchEvent(new Event('change', { bubbles: true }));
     for (let i = 0; i < 100 && app.report().open?.ok !== false; i++) await new Promise((r) => setTimeout(r, 20));
@@ -1392,13 +1927,13 @@ async function checkTriangle(cdp, sessionId) {
   check('陪位中线 / 陪位点 / 等角共轭点的几何与 triangle.ts 公式一致', geo.S && geo.K && geo.Q, json(geo));
   check('垂心 / 内心 / 外心的几何与公式一致', geo.H && geo.I && geo.O, json(geo));
 
-  /* 构造菜单分组投影：六项是 ALL_TOOLS 的投影，不是手抄进去的菜单项 */
-  await clickSel(cdp, sessionId, '#menubar button[data-menu="construct"]');
-  const labels = await evaluate(cdp, sessionId, "[...document.querySelectorAll('#pop button')].map((b) => b.textContent)");
+  /* 构造类工具的入口在工具文件夹（菜单栏「构造」只放基础构造）：六项仍是 ALL_TOOLS 的投影 */
+  const centerLabels = await folderLabelsOf(cdp, sessionId, '三角形的心');
+  const lineLabels = await folderLabelsOf(cdp, sessionId, '三角形的线与圆');
+  const labels = [...centerLabels, ...lineLabels];
   const wanted = ['陪位中线', '陪位点', '等角共轭点', '垂心', '内心', '外心'];
-  check('构造菜单里六项专业构造可达（工具表投影，不是手抄菜单项）',
+  check('工具文件夹里六项专业构造可达（工具表投影，不是手抄菜单项）',
     wanted.every((w) => labels.some((l) => l.includes(w))), json(labels));
-  await pressKey(cdp, sessionId, 'Escape', 'Escape');
 
   /* 真实 pointer 事件拖 B 之后，六个对象一起重算 */
   const drag = await evaluate(cdp, sessionId, `(async () => {
@@ -1476,14 +2011,15 @@ async function checkAdvanced(cdp, sessionId) {
   check('四条专业线（欧拉 / 西姆松 / 根轴 / 极线）与公式一致', geo.lines === true, json(geo));
   check('三个三角形圆（外接 / 内切 / 九点）与公式一致', geo.circles === true, json(geo));
 
-  /* 构造菜单分组投影：十四项是 ALL_TOOLS 的投影 */
-  await clickSel(cdp, sessionId, '#menubar button[data-menu="construct"]');
-  const labels = await evaluate(cdp, sessionId, "[...document.querySelectorAll('#pop button')].map((b) => b.textContent)");
+  /* 构造类工具的入口在工具文件夹（菜单栏「构造」只放基础构造）：十四项是 ALL_TOOLS 的投影 */
+  const advancedCenters = await folderLabelsOf(cdp, sessionId, '三角形的心');
+  const advancedLines = await folderLabelsOf(cdp, sessionId, '三角形的线与圆');
+  const advancedProjective = await folderLabelsOf(cdp, sessionId, '射影与反演');
+  const labels = [...advancedCenters, ...advancedLines, ...advancedProjective];
   const wanted = ['重心', '旁心', '葛尔刚点', '纳格尔点', '外接圆', '内切圆', '九点圆', '欧拉线',
     '调和共轭点', '反演点', '螺旋相似中心', '西姆松线', '根轴', '极线'];
-  check('构造菜单里十四项预设构造可达（工具表投影，不是手抄菜单项）',
+  check('工具文件夹里十四项预设构造可达（工具表投影，不是手抄菜单项）',
     wanted.every((w) => labels.some((l) => l.includes(w))), json(labels));
-  await pressKey(cdp, sessionId, 'Escape', 'Escape');
 
   /* 真实 pointer 拖动 B 后，十四个对象一起重算；外接圆上的附着点跟着圆走，Simson 前提仍成立 */
   const drag = await evaluate(cdp, sessionId, `(async () => {
@@ -1509,9 +2045,169 @@ async function checkAdvanced(cdp, sessionId) {
   check('这一整段没有一个未捕获错误', json(errs) === '[]', json(errs));
 }
 
+/** M9：截取长度 + 作一个角等于已知角（射线 AX、来源线段 BC = 3、已知角 ∠PQR = 90°） */
+async function checkCutAngle(cdp, sessionId) {
+  const before = await evaluate(cdp, sessionId, '__app.scenario("cut-angle", 0)');
+  const near = (a, b, t = 1e-6) => !!a && !!b && Math.abs(a.x - b.x) < t && Math.abs(a.y - b.y) < t;
+  const of = (rep, t) => rep.objects.filter((o) => o.type === t)[0];
+
+  const cut = of(before, 0x001d);
+  const ray = of(before, 0x0028);
+  check(
+    '「截取长度」在射线 AX 上作出 D 使 AD = BC（BC=3 → D=(3,0)）',
+    cut?.state === 'valid' && near(cut.geometry?.p, { x: 3, y: 0 }),
+    json({ cut: cut?.geometry })
+  );
+  check(
+    '「作一个角等于已知角」以 AX 为一边作出与已知 90° 相等的射线',
+    ray?.state === 'valid' && near(ray.geometry?.a, { x: 0, y: 0 }) && near(ray.geometry?.b, { x: 0, y: 1 }),
+    json({ ray: ray?.geometry })
+  );
+
+  const after = await evaluate(cdp, sessionId, '__app.scenario("cut-angle", 1)');
+  const moved = of(after, 0x001d);
+  check(
+    '拖长来源线段后截取点跟着重算（BC=4 → D=(4,0)）',
+    moved?.state === 'valid' && near(moved.geometry?.p, { x: 4, y: 0 }),
+    json({ cut: moved?.geometry })
+  );
+  await shoot(cdp, sessionId, 'cut-angle');
+}
+
+/** M11：线段 / 角 n 等分 + 选中工具时先问份数（默认 3） */
+async function checkDivide(cdp, sessionId) {
+  const near = (a, b, t = 1e-6) => !!a && !!b && Math.abs(a.x - b.x) < t && Math.abs(a.y - b.y) < t;
+  const of = (rep, t) => rep.objects.filter((o) => o.type === t);
+  const before = await evaluate(cdp, sessionId, '__app.scenario("divide", 0)');
+  const points = of(before, 0x001e);
+  const rays = of(before, 0x0029);
+  check(
+    '线段三等分：两个点落在 ±4/3（长度 8）',
+    points.length === 2 && points.some((o) => near(o.geometry?.p, { x: -4 / 3, y: 0 })) && points.some((o) => near(o.geometry?.p, { x: 4 / 3, y: 0 })),
+    json(points.map((o) => o.geometry))
+  );
+  check(
+    '角三等分：90° 的两条射线分别在 30° / 60°',
+    rays.length === 2 &&
+      rays.some((o) => near(o.geometry?.b, { x: Math.cos(Math.PI / 6), y: 2 + Math.sin(Math.PI / 6) })) &&
+      rays.some((o) => near(o.geometry?.b, { x: 0.5, y: 2 + Math.sqrt(3) / 2 })),
+    json(rays.map((o) => o.geometry))
+  );
+
+  const after = await evaluate(cdp, sessionId, '__app.scenario("divide", 1)');
+  const moved = of(after, 0x001e);
+  check(
+    '拖长线段后等分点跟着重算（长度 12 → 0 / 4）',
+    moved.length === 2 && moved.some((o) => near(o.geometry?.p, { x: 0, y: 0 })) && moved.some((o) => near(o.geometry?.p, { x: 4, y: 0 })),
+    json(moved.map((o) => o.geometry))
+  );
+
+  const dlg = await evaluate(
+    cdp,
+    sessionId,
+    `(() => {
+      __app.app.setToolById('divide-segment');
+      const input = document.querySelector('#dialogs input[data-field="divisions"]');
+      return {
+        open: document.getElementById('dialogs').hidden === false,
+        heading: document.querySelector('#dialogs .dialog h2')?.textContent ?? null,
+        value: input?.value ?? null
+      };
+    })()`
+  );
+  check('选中「线段 n 等分」会先问份数，默认 3', dlg.open && dlg.heading === '等分份数' && dlg.value === '3', json(dlg));
+
+  const applied = await evaluate(
+    cdp,
+    sessionId,
+    `(() => {
+      const input = document.querySelector('#dialogs input[data-field="divisions"]');
+      input.value = '4';
+      document.querySelector('#dialogs [data-act="divisions-ok"]').click();
+      return { closed: document.getElementById('dialogs').hidden === true, n: __app.app.divisions };
+    })()`
+  );
+  check('确认 4 后份数生效并收起对话框', applied.closed === true && applied.n === 4, json(applied));
+
+  const again = await evaluate(
+    cdp,
+    sessionId,
+    `(() => {
+      __app.app.setToolById('divide-segment');
+      const v = document.querySelector('#dialogs input[data-field="divisions"]')?.value ?? null;
+      __app.app.setToolById('select');
+      return v;
+    })()`
+  );
+  check('再次选中工具时输入框记住上一次的份数（4）', again === '4', String(again));
+  await pressKey(cdp, sessionId, 'Escape', 'Escape');
+  await shoot(cdp, sessionId, 'divide');
+}
+
+/**
+ * 交叉处一击成点：点工具与交点工具在两条线段的交叉处都只点一下，
+ * 得到的是真正的交点（INTERSECTION），而不是其中一条线上的点（POINT_ON_PATH）。
+ *
+ * 场景里另画两条在 (10,-2) 相交的线段，避开中位三角形的既有对象：
+ * 交叉处一旦落在已有顶点/中点上，「点优先于曲线」的判据会正确地拒绝再造一个点。
+ * 坐标必须落在当前取景内——真实鼠标事件点不到画布外的位置（合成事件能，但悬停不能）。
+ */
+async function checkCrossingClick(cdp, sessionId) {
+  const near = (p, q, t = 1e-6) => !!p && !!q && Math.abs(p.x - q.x) < t && Math.abs(p.y - q.y) < t;
+  const INTERSECTION = 0x0003;
+  const POINT_ON_PATH = 0x0002;
+
+  const drawCross = async () => {
+    await evaluate(cdp, sessionId, '__app.scenario("medial", 0)');
+    await evaluate(cdp, sessionId, '__app.app.setToolById("segment")');
+    for (const [x, y] of [[8, -4], [12, 0], [8, 0], [12, -4]]) {
+      await evaluate(cdp, sessionId, `__app.app.tapWorld({ x: ${x}, y: ${y} })`);
+    }
+  };
+
+  await drawCross();
+  await evaluate(cdp, sessionId, '__app.app.setToolById("point")');
+  const target = await evaluate(cdp, sessionId, '__app.app.clientOfWorld({ x: 10, y: -2 })');
+  // 先移到画布内的另一个位置再移到交叉处：Chrome 会跳过「坐标没变」的 mouseMoved，
+  // 而这一步之前指针最后停在哪并不由本段脚本决定
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: Math.round(target.x) + 40, y: Math.round(target.y) + 40, buttons: 0 }, sessionId);
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: Math.round(target.x), y: Math.round(target.y), buttons: 0 }, sessionId);
+  await waitFor(cdp, sessionId, `__app.app.report().status.includes('交点')`);
+  const hover = await evaluate(cdp, sessionId, '__app.app.report()');
+  check(
+    '点工具悬停在交叉处：状态栏预告的是「交点」',
+    typeof hover.status === 'string' && hover.status.includes('交点'),
+    hover.status
+  );
+
+  await evaluate(cdp, sessionId, '__app.app.tapWorld({ x: 10, y: -2 })');
+  const afterPoint = await evaluate(cdp, sessionId, '__app.app.report()');
+  const madeByPoint = afterPoint.objects.filter((o) => o.type === INTERSECTION);
+  const onPath = afterPoint.objects.filter((o) => o.type === POINT_ON_PATH);
+  check(
+    '点工具在交叉处一击作出交点，没有多出「对象上的点」',
+    madeByPoint.length === 1 && near(madeByPoint[0].geometry?.p, { x: 10, y: -2 }) && onPath.length === 0,
+    json({ made: madeByPoint.map((o) => o.geometry), onPath: onPath.length })
+  );
+  await shoot(cdp, sessionId, 'crossing-click');
+
+  await drawCross();
+  await evaluate(cdp, sessionId, '__app.app.setToolById("intersection")');
+  await evaluate(cdp, sessionId, '__app.app.tapWorld({ x: 10, y: -2 })');
+  const afterTool = await evaluate(cdp, sessionId, '__app.app.report()');
+  const madeByTool = afterTool.objects.filter((o) => o.type === INTERSECTION);
+  check(
+    '交点工具在交叉处一次点击就成点（不需要点第二下）',
+    madeByTool.length === 1 && near(madeByTool[0].geometry?.p, { x: 10, y: -2 }) && afterTool.selection.includes(madeByTool[0].id),
+    json({ made: madeByTool.map((o) => o.geometry), selection: afterTool.selection })
+  );
+  await evaluate(cdp, sessionId, '__app.app.setToolById("select")');
+  await shoot(cdp, sessionId, 'crossing-intersection');
+}
+
 /** M10：工具语义分组与折叠（参考原版「工具文件夹」的分类列） */
 async function checkToolGroups(cdp, sessionId) {
-  /* ① 打开构造菜单：6 个语义分组标题，默认全展开，标题是 div 不是 button */
+  /* ① 菜单栏「构造」只展开基础构造：一个组标题、十条工具，默认全展开 */
   await clickSel(cdp, sessionId, '#menubar button[data-menu="construct"]');
   const shape = await evaluate(cdp, sessionId, `(() => {
     const heads = [...document.querySelectorAll('#pop [data-group-head]')];
@@ -1524,59 +2220,64 @@ async function checkToolGroups(cdp, sessionId) {
       toolBtns: document.querySelectorAll('#pop .pop-item').length
     };
   })()`);
-  const want = ['基础构造', '三角形的心', '三角形的线与圆', '射影与反演', '弧与内部', '轨迹'];
-  check('构造菜单按语义分组：六个组标题，组体一一对应，文案对表',
-    shape.titles.length === 6 && shape.bodies === 6 &&
-    want.every((w) => shape.titles.some((t) => t.includes(w))), json(shape));
-  check('组标题不是 <button>（按 button 查的脚本不会误命中），默认全展开',
-    shape.headIsButton === 0 && shape.hidden === 0, json(shape));
-  check('分组后工具项数不变（36 个构造工具一个不少）', shape.toolBtns === 36, json(shape));
+  check('菜单栏「构造」只展开基础构造：一个组标题、十条工具、默认展开',
+    shape.titles.length === 1 && shape.bodies === 1 && shape.titles[0].includes('基础构造') &&
+    shape.toolBtns === 10 && shape.hidden === 0, json(shape));
+  check('组标题不是 <button>（按 button 查的脚本不会误命中）', shape.headIsButton === 0, json(shape));
 
   /* ② 点组标题折叠：只有那一组的 body 变 hidden，组内按钮仍在 DOM */
-  await clickSel(cdp, sessionId, '#pop [data-group-head="triangle-centers"]');
+  await clickSel(cdp, sessionId, '#pop [data-group-head="basic-construct"]');
   const folded = await evaluate(cdp, sessionId, `(() => ({
-    collapsed: document.querySelector('#pop [data-group-body="triangle-centers"]')?.hidden,
-    othersHidden: [...document.querySelectorAll('#pop [data-group-body]')].filter((b) => b.dataset.groupBody !== 'triangle-centers' && b.hidden).length,
-    caret: document.querySelector('#pop [data-group-head="triangle-centers"] .pop-group-caret')?.textContent,
+    collapsed: document.querySelector('#pop [data-group-body="basic-construct"]')?.hidden,
+    caret: document.querySelector('#pop [data-group-head="basic-construct"] .pop-group-caret')?.textContent,
     toolBtns: document.querySelectorAll('#pop .pop-item').length
   }))()`);
-  check('点组标题折叠该组：body 收起、箭头变、其余组不动、按钮仍在 DOM',
-    folded.collapsed === true && folded.othersHidden === 0 && folded.caret === '▸' && folded.toolBtns === 36, json(folded));
+  check('点组标题折叠该组：body 收起、箭头变、按钮仍在 DOM',
+    folded.collapsed === true && folded.caret === '▸' && folded.toolBtns === 10, json(folded));
 
   /* ③ 折叠跨菜单重建保持（会话态，Set 存在 Chrome 里） */
   await pressKey(cdp, sessionId, 'Escape', 'Escape');
   await clickSel(cdp, sessionId, '#menubar button[data-menu="construct"]');
   const reopened = await evaluate(cdp, sessionId,
-    `document.querySelector('#pop [data-group-body="triangle-centers"]')?.hidden`);
+    `document.querySelector('#pop [data-group-body="basic-construct"]')?.hidden`);
   check('折叠态跨菜单重建保持（会话内视图状态）', reopened === true, String(reopened));
 
   /* ④ 再点恢复展开 */
-  await clickSel(cdp, sessionId, '#pop [data-group-head="triangle-centers"]');
+  await clickSel(cdp, sessionId, '#pop [data-group-head="basic-construct"]');
   const expanded = await evaluate(cdp, sessionId, `(() => ({
-    collapsed: document.querySelector('#pop [data-group-body="triangle-centers"]')?.hidden,
+    collapsed: document.querySelector('#pop [data-group-body="basic-construct"]')?.hidden,
     hidden: [...document.querySelectorAll('#pop [data-group-body]')].filter((b) => b.hidden).length
   }))()`);
   check('再点组标题恢复展开，且全部组回到展开', expanded.collapsed === false && expanded.hidden === 0, json(expanded));
+  await pressKey(cdp, sessionId, 'Escape', 'Escape');
 
-  /* ⑤ 折叠恢复后，深层工具仍点得出（分组没把入口藏起来）。放在工具箱操作之前——
-     点工具箱的组标题会被「点浮层外关闭菜单」那条全局监听收掉 pop，此步必须在菜单还开着时做 */
+  /* ⑤ 工具文件夹（「更多工具」）保持全量：13 个组，构造的大组一个不少，深层工具仍点得出 */
+  const palette = await evaluate(cdp, sessionId, `(() => ({
+    tools: document.querySelectorAll('#palette .tool-btn:not(.tool-folder):not(.rail-prefs)').length,
+    folder: document.querySelectorAll('#palette .tool-folder').length,
+    heads: document.querySelectorAll('#palette [data-group-head]').length
+  }))()`);
+  check('左侧图标条：7 个主工具 + 1 个工具文件夹，没有常驻分组标题',
+    palette.tools === 7 && palette.folder === 1 && palette.heads === 0, json(palette));
+  await clickSel(cdp, sessionId, '#palette .tool-folder');
+  const folderPop = await evaluate(cdp, sessionId, `(() => ({
+    heads: document.querySelectorAll('#pop .pop-group-head').length,
+    items: document.querySelectorAll('#pop .pop-item').length
+  }))()`);
+  await shoot(cdp, sessionId, 'ui-tool-folder');
+  check('工具文件夹第一层仍是 13 个组菜单项（菜单栏收窄不影响「更多工具」）',
+    folderPop.heads === 0 && folderPop.items === 13, json(folderPop));
+  await clickByText(cdp, sessionId, '#pop', '三角形的心');
+  const folderSub = await evaluate(cdp, sessionId, `(() => ({
+    back: document.querySelectorAll('#pop .pop-back').length,
+    items: [...document.querySelectorAll('#pop .pop-item .pop-label')].map((s) => s.textContent)
+  }))()`);
+  check('工具文件夹里构造大组仍完整：11 个三角形的心 + 返回上一层',
+    folderSub.back === 1 && folderSub.items.length === 11 && folderSub.items.includes('重心'),
+    json(folderSub));
   await clickByText(cdp, sessionId, '#pop', '重心');
   const armed = await evaluate(cdp, sessionId, '__app.app.report().tool');
-  check('分组后深层工具仍可点（构造 › 三角形的心 › 重心 切得过去）', armed === 'centroid', String(armed));
-
-  /* ⑥ 工具箱（左侧常驻列）也按组分区，标题同样可折叠 */
-  const palette = await evaluate(cdp, sessionId, `(() => {
-    const heads = [...document.querySelectorAll('#palette [data-group-head]')];
-    return { groups: heads.map((h) => h.textContent.trim()), bodies: document.querySelectorAll('#palette [data-group-body]').length };
-  })()`);
-  check('工具箱按组分区：四个组标题（选择与点 / 线工具 / 圆工具 / 多边形）',
-    palette.groups.length === 4 && palette.bodies === 4 &&
-    ['选择与点', '线工具', '圆工具', '多边形'].every((w) => palette.groups.some((t) => t.includes(w))), json(palette));
-  await clickSel(cdp, sessionId, '#palette [data-group-head="lines"]');
-  const paletteFold = await evaluate(cdp, sessionId,
-    `document.querySelector('#palette [data-group-body="lines"]')?.hidden`);
-  check('工具箱的组标题也能折叠', paletteFold === true, String(paletteFold));
-  await clickSel(cdp, sessionId, '#palette [data-group-head="lines"]');
+  check('工具文件夹里深层工具仍可点（三角形的心 › 重心 切得过去）', armed === 'centroid', String(armed));
 
   const errs = await evaluate(cdp, sessionId, 'window.__errors ?? []');
   check('这一整段没有一个未捕获错误', json(errs) === '[]', json(errs));
@@ -1613,13 +2314,13 @@ async function checkM8b(cdp, sessionId) {
   check('两个 Brocard 点的几何与页内 advanced.ts 公式一致', geo.brocards === true, json(geo));
   check('旁切圆的圆心与半径与页内公式一致', geo.excircle === true, json(geo));
 
-  /* 构造菜单分组投影：三项是 ALL_TOOLS 的投影 */
-  await clickSel(cdp, sessionId, '#menubar button[data-menu="construct"]');
-  const labels = await evaluate(cdp, sessionId, "[...document.querySelectorAll('#pop button')].map((b) => b.textContent)");
+  /* 构造类工具的入口在工具文件夹（菜单栏「构造」只放基础构造）：三项是 ALL_TOOLS 的投影 */
+  const m8bCenters = await folderLabelsOf(cdp, sessionId, '三角形的心');
+  const m8bLines = await folderLabelsOf(cdp, sessionId, '三角形的线与圆');
+  const labels = [...m8bCenters, ...m8bLines];
   const wanted = ['旁切圆', '第一 Brocard 点', '第二 Brocard 点'];
-  check('构造菜单里三项 M8b 预设构造可达（工具表投影，不是手抄菜单项）',
+  check('工具文件夹里三项 M8b 预设构造可达（工具表投影，不是手抄菜单项）',
     wanted.every((w) => labels.some((l) => l.includes(w))), json(labels));
-  await pressKey(cdp, sessionId, 'Escape', 'Escape');
 
   /* 真实 pointer 拖动顶点 B 后，三个对象一起重算且仍有效 */
   const drag = await evaluate(cdp, sessionId, `(async () => {
@@ -1704,6 +2405,9 @@ function gsbInfo(cdp, sessionId) {
         faults: r.value.report.faults.length,
         pages: r.value.doc.pages.length,
         objects: r.value.doc.pages.reduce((n, p) => n + p.objects.length, 0),
+        pointSize: r.value.doc.pages[0]?.objects.find((o) => o.id === 1)?.style.pointSize ?? null,
+        lineStyle: r.value.doc.pages[0]?.objects.find((o) => o.id === 3)?.style.lineStyle ?? null,
+        label1: r.value.doc.pages[0]?.objects.find((o) => o.id === 1)?.label ?? null,
         roundtrip: again.length === bytes.length && again.every((v, i) => v === bytes[i])
       };
     })()`
@@ -1726,7 +2430,7 @@ async function ui(cdp, sessionId) {
   return await evaluate(cdp, sessionId, '(async () => { await __app.app.flushed(); return __app.app.report(); })()');
 }
 
-/** 六条区带在屏幕上的实际形状。像素只从浏览器读，脚本里不写死任何面板尺寸 */
+/** 区带在屏幕上的实际形状。像素只从浏览器读，脚本里不写死任何布局尺寸 */
 async function layout(cdp, sessionId) {
   return await evaluate(
     cdp,
@@ -1736,18 +2440,25 @@ async function layout(cdp, sessionId) {
       const box = (sel) => { const el = document.querySelector(sel); return el === null ? null : el.getBoundingClientRect(); };
       const n = (sel) => document.querySelectorAll(sel).length;
       const on = (sel) => getComputedStyle(document.querySelector(sel)).display !== 'none';
-      const st = box('#stage'), dk = box('.dock'), mb = document.getElementById('menubar');
+      const st = box('#stage'), mb = document.getElementById('menubar'), pr = box('#props'), ob = box('#objects');
       return {
-        menus: n('#menubar button'), rail: n('#rail button[data-panel]'), tools: n('#palette button'), tabs: n('#tabbar .tab'), strip: n('#strip'),
+        menus: n('#menubar button'),
+        tools: n('#palette .tool-btn:not(.tool-folder):not(.rail-prefs)'),
+        folder: n('#palette .tool-folder'),
+        propsW: pr === null ? 0 : Math.round(pr.width),
+        propsRows: n('#props .row'),
+        objectsW: ob === null ? 0 : Math.round(ob.width),
+        objectsRows: n('#objects .obj-row'),
+        objectsHidden: n('#objects .obj-row.off'),
+        objectsBottom: ob === null ? 0 : Math.round(ob.bottom),
+        objectsH: ob === null ? 0 : Math.round(ob.height),
+        tabs: n('#tabbar .tab'), strip: n('#strip'),
         stageW: Math.round(st.width), stageRight: Math.round(st.right), stageH: Math.round(st.height), stageBottom: Math.round(st.bottom),
-        dockW: Math.round(dk.width), dockLeft: Math.round(dk.left),
         winW: window.innerWidth, winH: window.innerHeight,
         menubarHidden: getComputedStyle(mb).display === 'none',
         stripHidden: document.getElementById('strip').classList.contains('hidden'),
-        gearShown: on('#rail .rail-prefs'),
-        presentation: root.classList.contains('presentation'),
-        foldedTools: root.classList.contains('fold-tools'),
-        propsVisible: getComputedStyle(document.getElementById('props')).display !== 'none'
+        gearShown: on('#palette .rail-prefs'),
+        presentation: root.classList.contains('presentation')
       };
     })()`
   );
@@ -1767,8 +2478,8 @@ async function has(cdp, sessionId, selector) {
 }
 
 /** 真实鼠标的一次点击：按下 + 松开落在同一元素上，浏览器才认这是 click */
-async function clickAt(cdp, sessionId, x, y, button = 'left') {
-  const base = { x: Math.round(x), y: Math.round(y), button, clickCount: 1 };
+async function clickAt(cdp, sessionId, x, y, button = 'left', modifiers = 0) {
+  const base = { x: Math.round(x), y: Math.round(y), button, clickCount: 1, modifiers };
   await cdp.send('Input.dispatchMouseEvent', { ...base, type: 'mousePressed', buttons: button === 'right' ? 2 : 1 }, sessionId);
   await cdp.send('Input.dispatchMouseEvent', { ...base, type: 'mouseReleased', buttons: 0 }, sessionId);
 }
@@ -1784,9 +2495,9 @@ async function centerOf(cdp, sessionId, selector) {
   return r;
 }
 
-async function clickSel(cdp, sessionId, selector, button = 'left') {
+async function clickSel(cdp, sessionId, selector, button = 'left', modifiers = 0) {
   const r = await centerOf(cdp, sessionId, selector);
-  await clickAt(cdp, sessionId, r.x, r.y, button);
+  await clickAt(cdp, sessionId, r.x, r.y, button, modifiers);
   return r;
 }
 
@@ -1809,6 +2520,22 @@ async function clickByText(cdp, sessionId, container, text) {
   if (r.w === 0 || r.h === 0) throw new Error(`「${text}」在，但那一格尺寸为 0（浮层没打开？）`);
   await clickAt(cdp, sessionId, r.x, r.y);
   return r;
+}
+
+/**
+ * 打开左侧工具文件夹（「更多工具」），进入一个语义组并读回组内工具的文案，最后关掉浮层。
+ * 菜单栏的「构造」只展开基础构造，其余构造工具的唯一界面入口就是这里——断言走用户真能走的路。
+ */
+async function folderLabelsOf(cdp, sessionId, groupLabel) {
+  await clickSel(cdp, sessionId, '#palette .tool-folder');
+  await clickByText(cdp, sessionId, '#pop', groupLabel);
+  const labels = await evaluate(
+    cdp,
+    sessionId,
+    "[...document.querySelectorAll('#pop .pop-item .pop-label')].map((s) => s.textContent)"
+  );
+  await pressKey(cdp, sessionId, 'Escape', 'Escape');
+  return labels;
 }
 
 /** `Input.dispatchKeyEvent` 的修饰键位（CDP 定义：Alt 1 / Ctrl 2 / Meta 4 / Shift 8） */
@@ -2020,6 +2747,199 @@ async function removeProfile(profile) {
     }
   }
   console.log(`（临时 profile 没删掉：${profile}，可手工清理）`);
+}
+
+/**
+ * 「文字」对话框：KaTeX 按需加载 + 下方符号面板。
+ *
+ * 三个承诺各有对应断言：① 没出现过公式之前页面里不该有 KaTeX 的 script；
+ * ② 写入 `\(...\)` 后预览里真的长出排好版的公式；③ 点符号按钮插入的是**包好定界符**的
+ * `\(\times\)`，不会把一串反斜杠直接丢给画布。
+ */
+async function checkTextMathDialog(cdp, sessionId) {
+  const before = await evaluate(cdp, sessionId, `document.querySelectorAll('script[src*="katex"]').length`);
+  check('打开就地编辑器之前不预先加载 KaTeX（按需）', before === 0, json({ before }));
+
+  // 走真实入口：切到文字模式，再在画布上点一下（不是直接调 openTextDialog）
+  await evaluate(cdp, sessionId, `__app.app.run({ kind: 'mode', mode: 'text', on: true })`);
+  const stageCenter = await evaluate(
+    cdp,
+    sessionId,
+    `(() => { const b = document.getElementById('board').getBoundingClientRect(); return { x: b.left + b.width / 2, y: b.top + b.height / 2 }; })()`
+  );
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: Math.round(stageCenter.x), y: Math.round(stageCenter.y), buttons: 0 }, sessionId);
+  await clickAt(cdp, sessionId, stageCenter.x, stageCenter.y);
+  await waitFor(cdp, sessionId, `document.getElementById('textedit').hidden === false`);
+  const placed = await evaluate(
+    cdp,
+    sessionId,
+    `(() => {
+      const bar = document.getElementById('symbolbar').getBoundingClientRect();
+      const stage = document.getElementById('stage').getBoundingClientRect();
+      return { barHidden: document.getElementById('symbolbar').hidden, left: bar.left - stage.left, bottom: stage.bottom - bar.bottom, tabs: document.querySelectorAll('.sb-tab').length };
+    })()`
+  );
+  check(
+    '符号栏在画布左下角（底部栏），不再是对话框里的一块',
+    placed.barHidden === false && placed.left < 40 && placed.bottom < 40 && placed.tabs >= 6,
+    json(placed)
+  );
+
+  await evaluate(
+    cdp,
+    sessionId,
+    `(() => {
+      const ta = document.querySelector('.text-input');
+      ta.focus();
+      ta.value = '设 \\\\(\\\\frac{a}{b}\\\\) 成立';
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+    })()`
+  );
+  await waitFor(cdp, sessionId, `document.querySelectorAll('.te-preview .katex').length > 0`);
+  const loaded = await evaluate(
+    cdp,
+    sessionId,
+    `({
+      scripts: document.querySelectorAll('script[src*="katex"]').length,
+      nodes: document.querySelectorAll('.te-preview .katex').length,
+      ghost: document.querySelectorAll('#text-ghost .katex').length,
+      status: document.querySelector('#textedit .math-status')?.textContent ?? '',
+      groups: document.querySelectorAll('.sb-tab').length
+    })`
+  );
+  check(
+    '出现公式才加载本地 KaTeX；卡片预览与落点浮层同时实时渲染',
+    loaded.scripts === 1 && loaded.nodes > 0 && loaded.ghost > 0 && loaded.status.includes('KaTeX') && loaded.groups >= 6,
+    json(loaded)
+  );
+
+  const inserted = await evaluate(
+    cdp,
+    sessionId,
+    `(() => {
+      const ta = document.querySelector('.text-input');
+      ta.focus();
+      ta.setSelectionRange(ta.value.length, ta.value.length);
+      const b = [...document.querySelectorAll('.symbol-key')].find((x) => x.textContent === '×');
+      b.click();
+      return ta.value;
+    })()`
+  );
+  check('底部符号栏点「×」插入 \\(\\times\\)（自动补定界符）', inserted.includes('\\(\\times\\)'), json({ inserted }));
+  await shoot(cdp, sessionId, 'text-math');
+  await evaluate(cdp, sessionId, `document.querySelector('#textedit [data-te="cancel"]').click()`);
+  await waitFor(cdp, sessionId, `document.getElementById('textedit').hidden === true && document.getElementById('symbolbar').hidden === true`);
+}
+
+/** 首页「新手」板块 + 真画布上的分步教学：每关靠对象增量放行，不是靠点「我已读完」 */
+async function checkTutorial(cdp, sessionId) {
+  await evaluate(cdp, sessionId, `__app.app.newDocument()`);
+  const entry = await evaluate(
+    cdp,
+    sessionId,
+    `(() => { const b = document.querySelector('[data-welcome="tutorial"]'); return b === null ? null : b.textContent; })()`
+  );
+  check('首页有「新手」板块与「新手教学」入口', entry !== null && entry.includes('新手教学'), json({ entry }));
+
+  await evaluate(cdp, sessionId, `document.querySelector('[data-welcome="tutorial"]').click()`);
+  await waitFor(cdp, sessionId, `document.getElementById('tutorial').hidden === false`);
+  const first = await evaluate(
+    cdp,
+    sessionId,
+    `(() => ({
+      tool: __app.app.report().tool,
+      step: __app.app.report().tutorial.step,
+      open: __app.app.report().tutorial.open,
+      target: document.querySelectorAll('.tut-target').length,
+      targetTool: document.querySelector('.tut-target')?.getAttribute('data-tool') ?? null,
+      pointBtn: document.querySelector('#palette [data-tool="point"]')?.classList.contains('tut-target') ?? false
+    }))()`
+  );
+  check(
+    '教学第一关：卡片出现、自动切到「点」并在工具栏上高亮',
+    first.open === true && first.step === 0 && first.tool === 'point' && first.target === 1 && first.targetTool === 'point' && first.pointBtn === true,
+    json(first)
+  );
+
+  // 工具要先用真实 mouseMoved 把悬停落到点上，再按下/抬起：少了悬停那一下，构造不会成立
+  const clickWorld = async (x, y) => {
+    const at = await evaluate(cdp, sessionId, `__app.app.clientOfWorld({x:${x},y:${y}})`);
+    await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x: Math.round(at.x), y: Math.round(at.y), buttons: 0 }, sessionId);
+    await clickAt(cdp, sessionId, at.x, at.y);
+  };
+
+  // 真的点出三个点：教学盯的是 `Page` 的对象增量
+  for (const [x, y] of [
+    [2, -2],
+    [4, -2],
+    [6, -2]
+  ]) {
+    await clickWorld(x, y);
+  }
+  await waitFor(cdp, sessionId, `__app.app.report().tutorial.step === 1`);
+  const second = await evaluate(cdp, sessionId, `({ tool: __app.app.report().tool, target: !!document.querySelector('#palette [data-tool-group="line"].tut-target') })`);
+  check('画出三个点后自动进入第二关，并切到「线段」工具', second.tool === 'segment' && second.target === true, json(second));
+
+  for (const [x, y] of [
+    [2, -2],
+    [4, -2]
+  ]) {
+    await clickWorld(x, y);
+  }
+  await waitFor(cdp, sessionId, `__app.app.report().tutorial.step === 2`);
+  const third = await evaluate(cdp, sessionId, `({ tool: __app.app.report().tool, target: !!document.querySelector('#palette [data-tool-group="circle"].tut-target') })`);
+  check('连出线段后进入第三关，并切到「圆」工具（合组按钮高亮）', third.tool === 'circle' && third.target === true, json(third));
+
+  for (const [x, y] of [
+    [2, -2],
+    [4, -2]
+  ]) {
+    await clickWorld(x, y);
+  }
+  await waitFor(cdp, sessionId, `__app.app.report().tutorial.step === 3`);
+  const fourth = await evaluate(cdp, sessionId, `({ tool: __app.app.report().tool, target: !!document.querySelector('#palette [data-tool="select"].tut-target') })`);
+  check('作出圆后进入「拖动探索」，并切回选择工具', fourth.tool === 'select' && fourth.target === true, json(fourth));
+
+  await evaluate(cdp, sessionId, `[...document.querySelectorAll('#tutorial button')].find((b) => b.textContent.startsWith('下一步')).click()`);
+  await waitFor(cdp, sessionId, `__app.app.report().tutorial.step === 4`);
+  const fifth = await evaluate(
+    cdp,
+    sessionId,
+    `({ mode: document.querySelector('#app')?.dataset['board'] ?? '', target: !!document.querySelector('#palette [data-board="text"].tut-target') })`
+  );
+  check('第五关切到文字模式，并高亮左栏「文字」按钮', fifth.target === true, json(fifth));
+
+  await evaluate(cdp, sessionId, `__app.app.openTextDialog({ x: 8, y: -4 })`);
+  await waitFor(cdp, sessionId, `document.getElementById('textedit').hidden === false`);
+  await evaluate(
+    cdp,
+    sessionId,
+    `(() => {
+      const ta = document.querySelector('.text-input');
+      ta.focus();
+      ta.value = '\\\\(a^2+b^2=c^2\\\\)';
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+      document.querySelector('#textedit [data-te="ok"]').click();
+    })()`
+  );
+  await waitFor(cdp, sessionId, `__app.app.report().tutorial.step === 5`);
+  const done = await evaluate(
+    cdp,
+    sessionId,
+    `({ step: __app.app.report().tutorial.step, last: __app.app.report().tutorial.open, label: [...document.querySelectorAll('#tutorial button')].map((b) => b.textContent).join('|') })`
+  );
+  check('写出第一个公式后进入完成页（点、线、圆、拖动、公式都走过）', done.step === 5 && done.last === true && done.label.includes('完成'), json(done));
+  await shoot(cdp, sessionId, 'tutorial');
+  await evaluate(cdp, sessionId, `[...document.querySelectorAll('#tutorial button')].find((b) => b.textContent === '完成').click()`);
+  await waitFor(cdp, sessionId, `document.getElementById('tutorial').hidden === true`);
+
+  // 首页之外还有一条入口：帮助 › 新手教学（菜单 → UiAction → 外壳，同一条路）
+  await clickSel(cdp, sessionId, '#menubar button[data-menu="help"]');
+  await clickByText(cdp, sessionId, '#pop', '新手教学');
+  await waitFor(cdp, sessionId, `document.getElementById('tutorial').hidden === false && __app.app.report().tutorial.open === true`);
+  check('帮助 › 新手教学 也能重开教学', true);
+  await evaluate(cdp, sessionId, `document.querySelector('#tutorial .tut-close').click()`);
+  await waitFor(cdp, sessionId, `document.getElementById('tutorial').hidden === true`);
 }
 
 function summarize() {

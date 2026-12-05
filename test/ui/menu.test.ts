@@ -20,7 +20,6 @@ import { type MenuId, type MenuItem } from '../../src/ui/menu';
 import {
   ALL_ENTRIES,
   MENUS,
-  PANEL_TITLES,
   TYPE_RANGES,
   collectPending,
   contextMenuFor,
@@ -28,8 +27,7 @@ import {
   menuById,
   menuIdOfTarget,
   minSteps,
-  orphanTools,
-  pathsFor
+  orphanTools
 } from '../../src/ui/menu';
 
 /** 工具类菜单（其余五个是应用级菜单，内容与工具表无关） */
@@ -40,8 +38,8 @@ function toolItemsOf(menuId: MenuId): readonly MenuItem[] {
 }
 
 describe('菜单表结构', () => {
-  it('八个一级菜单，标题与 4.5 的菜单栏一致', () => {
-    expect(MENUS.map((m) => m.title)).toEqual(['文件', '编辑', '显示', '工具', '构造', '度量', '变换', '帮助']);
+  it('九个一级菜单，标题与 4.5 的菜单栏一致（演示独立一栏）', () => {
+    expect(MENUS.map((m) => m.title)).toEqual(['文件', '编辑', '显示', '工具', '构造', '度量', '变换', '演示', '帮助']);
   });
 
   it('每一个菜单项要么有动作、要么有子菜单，id 全页唯一', () => {
@@ -118,14 +116,6 @@ describe('可达性查询（基础设施，非步数纪律）', () => {
     const keys = new Set(ALL_ENTRIES.map((e) => actionKey(e.action)));
     const missing = ALL_TOOLS.filter((t) => !keys.has(actionKey({ kind: 'tool', toolId: t.id })));
     expect(missing.map((t) => t.id)).toEqual([]);
-  });
-
-  it('三块面板隐藏后仍能一步点开（4.2 的显隐不等于找不到）', () => {
-    for (const id of Object.keys(PANEL_TITLES) as (keyof typeof PANEL_TITLES)[]) {
-      const rail = pathsFor({ kind: 'panel', panel: id }).filter((e) => e.surface === 'rail');
-      expect(rail.length, PANEL_TITLES[id]).toBeGreaterThan(0);
-      expect(rail[0]!.clicks).toBe(1);
-    }
   });
 
   it('网格图案与动画倍率子菜单覆盖完整，每个预设都可达', () => {

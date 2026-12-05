@@ -6,7 +6,7 @@ import { Report, fok, type FResult, type ReadReport } from './fault';
 import { CHUNK, assembleFile, deriveFlags, parseFrame, type RawChunk } from './frame';
 
 /**
- * 文档级读写：字节 ↔ `GsbDocument`（agents.md 8.1–8.10 的整条链）。
+ * 文档级读写：字节 ↔ `GsbDocument`（内部规范 8.1–8.10 的整条链）。
  *
  * `read` 只做**帧与记录**的恢复，不碰内核：把一页装进 `Scene` 是 `link.ts` 的事。
  * 这样分开是因为两件事的失败域不同——这里是「字节读不出来」，那里是「对象装不进去」。

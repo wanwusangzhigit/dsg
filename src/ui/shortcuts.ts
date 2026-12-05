@@ -1,5 +1,5 @@
 /**
- * 快捷键表（agents.md 4.6：「快捷键是一份可配置的列表」的默认值）。
+ * 快捷键表（内部规范 4.6：「快捷键是一份可配置的列表」的默认值）。
  *
  * 两条推导规则，为的是让「界面显示的键」与「真正生效的键」不会分家：
  * ① 工具类动作（`tool:<id>`）的默认键**只取自 `Tool.defaultShortcut`**，这张表不重复写一遍；
@@ -103,9 +103,6 @@ const NON_TOOL_KEYS: Readonly<Record<string, string>> = {
   'view:zoomOut': 'Ctrl+-',
   'view:zoomReset': 'Ctrl+0',
   'view:zoomFit': 'Ctrl+Shift+F',
-  'panel:tools': 'Ctrl+Shift+T',
-  'panel:properties': 'Ctrl+Shift+P',
-  'panel:objects': 'Ctrl+Shift+O',
   // 动画只给「播放 / 暂停」一个键（2.15 的三个全局控制里，用户按得最多的就是这个）。
   // F4 是剩下的空白位：F2 归标签、F5 归演示模式，F3/F6 留给后续轮，停止与倍率走菜单两步
   'anim:toggle': 'F4',

@@ -2,7 +2,7 @@ import { ferr, type FResult, type FaultReason } from './fault';
 import { decodeUtf8, encodeUtf8 } from './utf8';
 
 /**
- * `.gsb` 的字节层：小端序定宽读写（agents.md 8.1）与 STR（8.6）。
+ * `.gsb` 的字节层：小端序定宽读写（内部规范 8.1）与 STR（8.6）。
  * 这一层只懂「宽度」，不懂任何字段语义——chunk 框架在 `frame.ts`，payload 在 `payload.ts`。
  *
  * 错误口径不对称，且是刻意的：

@@ -578,9 +578,9 @@ function mkCalc(exprBody: Uint8Array): Uint8Array {
 
 describe('payload：解码上下文的边界', () => {
   it('未实现的类型编号没有 codec，直接回 internal 而不是崩', () => {
-    const f = expectFErr(decodePayload(new ByteReader(new Uint8Array(0)), ObjType.TEXT, DEFAULT_DECODE_CTX));
+    const f = expectFErr(decodePayload(new ByteReader(new Uint8Array(0)), ObjType.LABEL, DEFAULT_DECODE_CTX));
     expect(f.reason).toBe('internal');
-    expect(f.detail?.['type']).toBe(ObjType.TEXT);
+    expect(f.detail?.['type']).toBe(ObjType.LABEL);
   });
 
   it('解码不会把读穿的粘性错误留给下一个对象：每个对象用自己的子读取器', () => {
@@ -656,6 +656,12 @@ const PROBES: readonly Params[] = [
   noParams(ObjType.PARALLEL),
   noParams(ObjType.SYMMEDIAN),
   { type: ObjType.ANGLE_BISECTOR, value: { branch: 1 } },
+  { type: ObjType.EQUAL_ANGLE_RAY, value: { branch: 1 } },
+  { type: ObjType.DIVIDE_POINT, value: { n: 3, k: 2 } },
+  { type: ObjType.DIVIDE_RAY, value: { n: 4, k: 3, branch: 1 } },
+  { type: ObjType.TANGENT_LINE, value: { branch: 1 } },
+  { type: ObjType.COMMON_TANGENT, value: { branch: 3 } },
+  noParams(ObjType.CUT_POINT),
   noParams(ObjType.CIRCLE_CP),
   noParams(ObjType.CIRCLE_CR),
   noParams(ObjType.CIRCLE_3P),
@@ -664,7 +670,9 @@ const PROBES: readonly Params[] = [
   noParams(ObjType.POLYGON_INTERIOR),
   noParams(ObjType.CIRCLE_INTERIOR),
   noParams(ObjType.SECTOR_INTERIOR),
-  noParams(ObjType.BOW_INTERIOR)
+  noParams(ObjType.BOW_INTERIOR),
+  { type: ObjType.TEXT, value: { text: '直角三角形 \\(a^2+b^2=c^2\\)', anchor } },
+  { type: ObjType.INK, value: { points: [{ x: 1, y: 2 }, { x: 3, y: 4 }], color: 0x11223344, width: 0.25 } }
 ];
 
 describe('payload：codec 覆盖 EVALUATORS 的每一个类型', () => {

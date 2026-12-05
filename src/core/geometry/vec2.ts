@@ -1,6 +1,6 @@
 import { eps } from './tolerance';
 
-/** 世界坐标为右手系、y 轴向上（agents.md 3.4）；屏幕翻转在视口变换中处理。 */
+/** 世界坐标为右手系、y 轴向上（内部规范 3.4）；屏幕翻转在视口变换中处理。 */
 export interface Vec2 {
   readonly x: number;
   readonly y: number;

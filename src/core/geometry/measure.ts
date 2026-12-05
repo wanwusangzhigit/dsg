@@ -6,7 +6,7 @@ import { arcSweep } from './path';
 import { err, ok, type Result } from '../result';
 
 /**
- * 度量公式（agents.md 2.5）。全部为纯函数，返回 Result 而非 NaN。
+ * 度量公式（内部规范 2.5）。全部为纯函数，返回 Result 而非 NaN。
  * 量纲约定见 ARCHITECTURE.md 第 8 节：长度判据用特征长度，面积判据用特征长度的平方。
  */
 

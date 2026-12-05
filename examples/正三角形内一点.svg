@@ -1,0 +1,25 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1296" height="916" viewBox="0 0 1296 916">
+<g data-layer="background">
+<path data-op="fill" d="M 0 0 L 1296 0 L 1296 916 L 0 916 Z" fill="#ffffff" fill-opacity="1" fill-rule="nonzero"/>
+</g>
+<g data-layer="line">
+<path data-op="stroke" d="M 648.047142 128 L 266.939067 788" fill="none" stroke="#3b424b" stroke-width="1.6" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="round"/>
+<path data-op="stroke" d="M 266.939067 788 L 1029.060933 788" fill="none" stroke="#3b424b" stroke-width="1.6" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="round"/>
+<path data-op="stroke" d="M 1029.060933 788 L 648.047142 128" fill="none" stroke="#3b424b" stroke-width="1.6" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="round"/>
+<path data-op="stroke" d="M 573.065205 457.495579 L 648.047142 128" fill="none" stroke="#3b424b" stroke-width="1.6" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="round"/>
+<path data-op="stroke" d="M 573.065205 457.495579 L 266.939067 788" fill="none" stroke="#3b424b" stroke-width="1.6" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="round"/>
+<path data-op="stroke" d="M 573.065205 457.495579 L 1029.060933 788" fill="none" stroke="#3b424b" stroke-width="1.6" stroke-opacity="1" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+<g data-layer="point">
+<path data-op="fill" d="M 651.647142 128 L 651.647142 128 A 3.6 3.6 0 0 1 644.447142 128 A 3.6 3.6 0 0 1 651.647142 128" fill="#2f6fd0" fill-opacity="1" fill-rule="nonzero"/>
+<path data-op="fill" d="M 270.539067 788 L 270.539067 788 A 3.6 3.6 0 0 1 263.339067 788 A 3.6 3.6 0 0 1 270.539067 788" fill="#2f6fd0" fill-opacity="1" fill-rule="nonzero"/>
+<path data-op="fill" d="M 1032.660933 788 L 1032.660933 788 A 3.6 3.6 0 0 1 1025.460933 788 A 3.6 3.6 0 0 1 1032.660933 788" fill="#2f6fd0" fill-opacity="1" fill-rule="nonzero"/>
+<path data-op="fill" d="M 576.665205 457.495579 L 576.665205 457.495579 A 3.6 3.6 0 0 1 569.465205 457.495579 A 3.6 3.6 0 0 1 576.665205 457.495579" fill="#2f6fd0" fill-opacity="1" fill-rule="nonzero"/>
+</g>
+<g data-layer="label">
+<text data-op="text" fill="#2f6fd0" fill-opacity="1" text-anchor="start" style="font: 12px sans-serif"><tspan x="654.047142" y="136">A</tspan></text>
+<text data-op="text" fill="#2f6fd0" fill-opacity="1" text-anchor="start" style="font: 12px sans-serif"><tspan x="272.939067" y="796">B</tspan></text>
+<text data-op="text" fill="#2f6fd0" fill-opacity="1" text-anchor="start" style="font: 12px sans-serif"><tspan x="1035.060933" y="796">C</tspan></text>
+<text data-op="text" fill="#2f6fd0" fill-opacity="1" text-anchor="start" style="font: 12px sans-serif"><tspan x="579.065205" y="465.495579">P</tspan></text>
+</g>
+</svg>

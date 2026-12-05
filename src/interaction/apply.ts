@@ -1,5 +1,5 @@
 /**
- * intent → 文档变更（agents.md 3.1 的分界线：状态机只说「要做什么」，这里才有人动 `Scene`）。
+ * intent → 文档变更（内部规范 3.1 的分界线：状态机只说「要做什么」，这里才有人动 `Scene`）。
  *
  * 单独成文件是为了 M5 的接入点只有一处：撤销栈要包住的正是这个函数
  * （`liveMove`/`liveSlide` 直接应用、不入栈；`endMove`/`endSlide` 才配一条 `MoveCommand`，
@@ -25,7 +25,12 @@ const NOTHING: ApplyOutcome = { ok: true, ids: [] };
 
 const freePointAt = (p: Vec2): Params => ({ type: ObjType.FREE_POINT, value: { x: p.x, y: p.y } });
 
-export function applyIntent(scene: Scene, intent: ToolIntent): ApplyOutcome {
+/**
+ * `shared` 只在一批意图之间传递：n 等分这类「一槽 → 多对象」的工具让多个对象引用**同一个**
+ * 隐式父点对象，若每个 `construct` 各建一次，用户点一下空处就会多出几份重复的点。
+ * 按 `Vec2` 的引用去重而不是按坐标：两个不同槽落在同一点仍然应该是两个点。
+ */
+export function applyIntent(scene: Scene, intent: ToolIntent, shared?: Map<Vec2, number>): ApplyOutcome {
   switch (intent.kind) {
     case 'construct': {
       // 父项里的坐标 = 用户在空白处落的隐式点：它只为了这次构造而存在，所以在这里、且只在这里进文档
@@ -36,8 +41,14 @@ export function applyIntent(scene: Scene, intent: ToolIntent): ApplyOutcome {
           parents.push(p);
           continue;
         }
+        const cached = shared?.get(p);
+        if (cached !== undefined) {
+          parents.push(cached);
+          continue;
+        }
         const made = scene.add(freePointAt(p), []);
         if (!made.ok) return fail(scene, implicit, made.error);
+        shared?.set(p, made.value.id);
         implicit.push(made.value.id);
         parents.push(made.value.id);
       }
@@ -73,8 +84,9 @@ export function applyIntent(scene: Scene, intent: ToolIntent): ApplyOutcome {
 
 export function applyIntents(scene: Scene, intents: readonly ToolIntent[]): ApplyOutcome {
   const ids: number[] = [];
+  const shared = new Map<Vec2, number>();
   for (const intent of intents) {
-    const r = applyIntent(scene, intent);
+    const r = applyIntent(scene, intent, shared);
     if (!r.ok) return r;
     ids.push(...r.ids);
   }

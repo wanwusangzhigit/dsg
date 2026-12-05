@@ -2,35 +2,32 @@
  * 界面外壳的「壳」（M4-G-2）：把 `src/ui/` 那份数据模型画成 DOM，再把点击折回 `UiAction`。
  *
  * 三条硬规矩，都是这一层能读下去的前提：
- * 1. **不自己列功能清单**。菜单栏来自 `MENUS`、左列工具来自 `menuById('tools')`、图标栏与状态栏的按钮
- *    来自 `ALL_ENTRIES` 的对应面、属性行与对象行来自 `propertyGroups()` / `objectRows()`。
- *    这里一个 `if (id === 'xxx')` 都不该有——有了就会出现「菜单里有、面板里也有、两边说的是两件事」。
+ * 1. **不自己列功能清单**。菜单栏来自 `MENUS`、左侧图标条与「工具文件夹」来自 `menuById(…)`、
+ *    状态栏的按钮来自 `ALL_ENTRIES` 的对应面。这里一个 `if (id === 'xxx')` 都不该有——
+ *    有了就会出现「菜单里有、工具条里也有、两边说的是两件事」。
  * 2. **不改文档**。一切变更都交回 `host.run(action)`（#84），由 `actions.ts` 那一处落地。
- * 3. **不存业务状态**。面板宽度、折叠、显隐属偏好（`UiPrefs`），页面对象属 `Page`；
+ * 3. **不存业务状态**。区带显隐属偏好（`UiPrefs`），页面对象属 `Page`；
  *    这个类只持有 DOM 引用与「当前开着哪个菜单」这一条瞬时界面态。
  */
 
-import { rgbaToCss } from '../render/theme';
 import { GRID_MODE } from '../io/gsb/model';
 import {
   ALL_ENTRIES,
   MENUS,
-  PANEL_SHORT,
-  PANEL_TITLES,
   GRID_MODE_LABELS,
   contextMenuFor,
   hintsFor,
+  menuBarItems,
   menuById,
-  pathOf,
   withHistoryLabels,
   type ContextClass,
   type MenuId,
   type MenuItem
 } from '../ui/menu';
-import { gridModeNameOf, type GridModeName, type PanelId, type UiAction } from '../ui/action';
-import { objectRows, propertyGroups, type ObjectRow } from '../ui/panel';
-import { PANEL_SIZE_LIMITS, type PanelLayout } from '../ui/prefs';
-import { isEditingIn, makeButton, rowControl } from './row_control';
+import { gridModeNameOf, type GridModeName, type UiAction } from '../ui/action';
+import { objectRows, propertyGroups, type PanelInput } from '../ui/panel';
+import { rgbaToCss } from '../render/theme';
+import { makeButton, rowControl } from './row_control';
 import type { ShellHost } from './host';
 
 /** 外壳要的那几个节点。`main.ts` 负责按 id 取齐——与 `app.ts` 同一套约定 */
@@ -38,26 +35,53 @@ export interface ChromeDom {
   readonly root: HTMLElement;
   readonly menubar: HTMLElement;
   readonly tabs: HTMLElement;
-  readonly rail: HTMLElement;
   readonly palette: HTMLElement;
+  /** 右侧颜色与属性栏：行来自 `ui/panel.ts` 的 `propertyGroups`，控件与对话框共用 `row_control.ts` */
   readonly props: HTMLElement;
+  /** 右侧下部的对象列表：行来自 `ui/panel.ts` 的 `objectRows`，可见/锁定直接改文档 */
   readonly objects: HTMLElement;
   /** 状态栏那一整条（`chrome.statusbar` 收的是它；`meter` 只是里面那格读数） */
   readonly strip: HTMLElement;
   readonly meter: HTMLElement;
-  /** 浮层：菜单弹出与右键菜单共用一个容器（同一时刻只可能开着一个） */
+  /** 浮层：菜单弹出 / 右键菜单 / 工具文件夹共用一个容器（同一时刻只可能开着一个） */
   readonly pop: HTMLElement;
 }
 
-/** 按钮工厂在 `row_control.ts`（面板、对话框、图标栏共用一份），这里只是起个短名字 */
+/** 按钮工厂在 `row_control.ts`（对话框、工具条共用一份），这里只是起个短名字 */
 const button = makeButton;
 
-const PROP_PANEL: PanelId = 'properties';
-const OBJ_PANEL: PanelId = 'objects';
-const TOOL_PANEL: PanelId = 'tools';
+/** 工具文件夹里要摊开的四个菜单：`ui/tool_groups.ts` 的 13 个语义组恰好按这个次序连续排列 */
+const TOOL_MENU_IDS: readonly MenuId[] = ['tools', 'construct', 'measure', 'transform'];
+
+/**
+ * 左侧图标条上那十个工具的符号。没有图标资源，用字形代替；文字名在 `title` 里。
+ * 只覆盖「工具」菜单本身（选择 / 点 / 线 / 圆 / 多边形），其余 50 条工具走工具文件夹。
+ */
+const TOOL_GLYPHS: Record<string, string> = {
+  select: '↖',
+  point: '•',
+  segment: '╱',
+  ray: '→',
+  line: '／',
+  vector: '⇢',
+  circle: '○',
+  'circle-radius': '◎',
+  'circle-3p': '◍',
+  polygon: '△'
+};
 
 /** 浮层与视口边缘留的那一格（布局常量归布局层，禁止事项 4） */
 const POP_EDGE_PX = 8;
+
+/**
+ * 左侧图标条上合并显示的工具组：四种线合成一个主按钮，三种圆合成一个主按钮。
+ * 主按钮跑「上一次选的子类」，左下角的展开箭头列出全部子类——不必每次先挑构造种类。
+ * 子类 id 仍取自 `ui/menu` 的工具投影，这里只决定「哪些排在一起」。
+ */
+const MERGED_TOOL_GROUPS: readonly { readonly key: 'line' | 'circle'; readonly label: string; readonly members: readonly string[] }[] = [
+  { key: 'line', label: '直线', members: ['segment', 'ray', 'line', 'vector'] },
+  { key: 'circle', label: '圆', members: ['circle', 'circle-radius', 'circle-3p', 'tangent', 'common-tangent'] }
+];
 
 /** 把 `pos` 处放一个 `size` 长的东西收进 `extent` 里：先保边缘，再让它别顶出对面（放不下时靠 `max-height` 滚动） */
 const clampToViewport = (pos: number, size: number, extent: number): number => Math.min(Math.max(pos, POP_EDGE_PX), Math.max(POP_EDGE_PX, extent - size - POP_EDGE_PX));
@@ -67,7 +91,14 @@ export class Chrome {
   /** 当前浮层的层级：菜单弹出显示「返回」，右键菜单不需要 */
   private popStack: (readonly MenuItem[])[] = [];
   private toolButtons = new Map<string, HTMLButtonElement>();
-  private railButtons = new Map<PanelId, HTMLButtonElement>();
+  /** 合并工具组的主按钮与上一次选的子类（会话记忆，不进偏好） */
+  private mergedBtns = new Map<'line' | 'circle', HTMLButtonElement>();
+  private lineChoice = 'segment';
+  private circleChoice = 'circle';
+  /** 编辑模式的白板入口（笔 / 文字）按钮，同步时按 root 上的 dataset 高亮 */
+  private boardBtns: HTMLButtonElement[] = [];
+  /** 工具 id → 菜单项（同步合并按钮的字形与提示时要用到标签） */
+  private mergedItems = new Map<string, MenuItem & { action: { kind: 'tool'; toolId: string } }>();
   private menuButtons = new Map<string, HTMLButtonElement>();
   /**
    * 折叠的工具分组（M10）：**会话内视图状态**，跨菜单/工具箱重建保持，不进撤销栈、不改文档、
@@ -77,8 +108,8 @@ export class Chrome {
   private collapsedGroups = new Set<string>();
   /** 上一次贴出来的页序。标签是清单的投影，只有清单真的变了才重建 DOM */
   private tabOrder = '';
-  /** 面板尺寸拖拽中的那一块（`pointermove` 期间要认得是谁在被拉） */
-  private resizing: { panel: PanelId; axis: 'x' | 'y'; from: number; start: number } | null = null;
+  /** 上一次贴出来的对象列表指纹：拖拽时 `sync` 每帧都跑，清单没变就不该重建（否则滚动位置每帧归零） */
+  private objectSig = '';
   private pointerText = '';
   /** 状态栏读数里除指针那一段之外的部分：`sync` 时算好，`refreshReadout` 只拼接 */
   private readoutBase = '';
@@ -88,7 +119,6 @@ export class Chrome {
     private readonly host: ShellHost
   ) {
     this.buildMenubar();
-    this.buildRail();
     this.buildPalette();
     this.buildTabs();
     this.buildMeter();
@@ -114,51 +144,171 @@ export class Chrome {
     this.dom.menubar.setAttribute('role', 'menubar');
   }
 
-  /** 图标栏 = `ALL_ENTRIES` 里 `surface === 'rail'` 的那几条，一条不多一条不少 */
-  private buildRail(): void {
+  /**
+   * 左侧 44px 图标条：七个主工具的图标（线与圆已各合并为一颗）+ 「工具文件夹」+ 偏好退路。
+   * 主工具与其余 50 条工具都取自同一份 `ui/menu` 投影，这里不另列清单；
+   * 图标只是呈现，工具行为仍在状态机与动作层。
+   */
+  private buildPalette(): void {
+    const hints = hintsFor(this.host.prefs.shortcuts);
     const frag = document.createDocumentFragment();
-    for (const entry of ALL_ENTRIES.filter((e) => e.surface === 'rail')) {
-      const panel = (entry.action as { panel: PanelId }).panel;
-      const b = button(PANEL_SHORT[panel], 'rail-btn');
-      b.dataset['panel'] = panel;
-      b.title = `${PANEL_TITLES[panel]}：${pathOf(entry)}`;
-      b.addEventListener('click', () => this.host.run(entry.action));
+    this.toolButtons = new Map();
+    this.mergedBtns = new Map();
+    const items = hints(menuById('tools').items).filter(
+      (item): item is MenuItem & { action: { kind: 'tool'; toolId: string } } => item.action !== undefined && item.action.kind === 'tool'
+    );
+    const byId = new Map(items.map((item) => [item.action.toolId, item]));
+    this.mergedItems = byId;
+    const emitted = new Set<string>();
+    for (const item of items) {
+      const id = item.action.toolId;
+      const group = MERGED_TOOL_GROUPS.find((g) => g.members.includes(id));
+      if (group !== undefined) {
+        if (emitted.has(group.key)) continue;
+        emitted.add(group.key);
+        frag.appendChild(this.mergedToolNode(group, byId));
+        continue;
+      }
+      const b = button(TOOL_GLYPHS[id] ?? item.label.slice(0, 1), 'tool-btn');
+      b.dataset['tool'] = id;
+      b.setAttribute('aria-label', item.label);
+      b.title = item.shortcutHint === undefined ? item.label : `${item.label}（${item.shortcutHint}）`;
+      b.addEventListener('click', () => this.host.run(item.action!));
       frag.appendChild(b);
-      this.railButtons.set(panel, b);
+      this.toolButtons.set(id, b);
     }
+
+    // 编辑模式也要有画笔与文字：它们是白板工具，不是几何构造，所以不占「工具」菜单的 id
+    this.boardBtns = [];
+    for (const [mode, glyph, label] of [
+      ['pen', '✎', '画笔（编辑与演示共用）'],
+      ['text', 'T', '文字（编辑与演示共用）']
+    ] as const) {
+      const b = button(glyph, 'tool-btn tool-board');
+      b.dataset['board'] = mode;
+      b.setAttribute('aria-label', label);
+      b.title = label;
+      b.addEventListener('click', () => this.host.run({ kind: 'mode', mode, on: true }));
+      frag.appendChild(b);
+      this.boardBtns.push(b);
+    }
+
+    const sep = document.createElement('hr');
+    sep.className = 'tool-sep';
+    frag.appendChild(sep);
+
+    const folder = button('☰', 'tool-btn tool-folder');
+    folder.dataset['role'] = 'tool-folder';
+    folder.setAttribute('aria-label', '工具文件夹');
+    folder.title = '工具文件夹（按语义组逐级展开全部工具）';
+    folder.addEventListener('click', () => this.openToolFolder(folder));
+    frag.appendChild(folder);
+
     // 菜单栏是可以关掉的（4.2），而「偏好设置…」与「重置界面布局」都住在菜单栏里：关掉的瞬间就没有回来的路。
-    // 图标栏因此常备一颗齿轮，只在菜单栏不在时露脸（显隐由 CSS 的 `:has(> .menubar.hidden)` 决定，代码里不问）
-    const gear = button('⚙', 'rail-btn rail-prefs');
+    // 图标条因此常备一颗齿轮，只在菜单栏不在时露脸（显隐由 CSS 的 `:has(> .menubar.hidden)` 决定，代码里不问）
+    const gear = button('⚙', 'tool-btn rail-prefs');
     gear.dataset['role'] = 'prefs';
     gear.title = '偏好设置（菜单栏关掉时的退路）';
     gear.setAttribute('aria-label', '偏好设置');
     gear.addEventListener('click', () => this.host.run({ kind: 'dialog', which: 'preferences' }));
     frag.appendChild(gear);
-    this.dom.rail.replaceChildren(frag);
+
+    this.dom.palette.replaceChildren(frag);
+    this.dom.palette.setAttribute('role', 'toolbar');
   }
 
-  /** 左列工具 = 「工具」菜单的那批项。菜单与工具栏因此永远同步（#83 说的就是这个） */
-  private buildPalette(): void {
-    const hints = hintsFor(this.host.prefs.shortcuts);
-    const frag = document.createDocumentFragment();
-    this.toolButtons = new Map();
-    let body: HTMLElement | null = null;
-    for (const item of hints(menuById('tools').items)) {
-      if (item.action === undefined || item.action.kind !== 'tool') continue;
-      if (item.groupTitle !== undefined && item.groupId !== undefined) {
-        const group = this.groupNode(item.groupTitle, item.groupId, 'tool-group');
-        frag.appendChild(group.wrap);
-        body = group.body;
+  /**
+   * 合并工具组的主按钮：点主按钮 = 用上次选的子类；左下角箭头 = 展开四个/三个子类。
+   * 箭头里的项仍是 `ui/menu` 的工具项，点下去走同一个 `host.run`，不另写一套选择逻辑。
+   */
+  private mergedToolNode(
+    group: { readonly key: 'line' | 'circle'; readonly label: string; readonly members: readonly string[] },
+    byId: ReadonlyMap<string, MenuItem & { action: { kind: 'tool'; toolId: string } }>
+  ): HTMLElement {
+    const wrap = document.createElement('div');
+    wrap.className = 'tool-merged';
+    wrap.dataset['toolGroup'] = group.key;
+    const main = button('?', 'tool-btn tool-main');
+    main.dataset['toolGroup'] = group.key;
+    main.addEventListener('click', () => this.chooseMerged(group.key, group.key === 'line' ? this.lineChoice : this.circleChoice, byId));
+    wrap.appendChild(main);
+    const arrow = button('◣', 'tool-arrow');
+    arrow.dataset['toolExpand'] = group.key;
+    arrow.setAttribute('aria-label', `展开${group.label}的全部构造方式`);
+    arrow.title = `展开${group.label}的全部构造方式`;
+    arrow.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const sub = group.members.map((id) => byId.get(id)).filter((x): x is MenuItem & { action: { kind: 'tool'; toolId: string } } => x !== undefined);
+      this.openMenuId = 'tools';
+      this.popStack = [sub];
+      this.renderPop();
+      const box = wrap.getBoundingClientRect();
+      this.placePop(Math.round(box.left), Math.round(box.bottom + 4));
+      this.dom.pop.setAttribute('role', 'menu');
+      this.syncMenuStates();
+    });
+    wrap.appendChild(arrow);
+    this.mergedBtns.set(group.key, main);
+    this.paintMerged(group, group.key === 'line' ? this.lineChoice : this.circleChoice, byId);
+    return wrap;
+  }
+
+  private chooseMerged(
+    key: 'line' | 'circle',
+    id: string,
+    byId: ReadonlyMap<string, MenuItem & { action: { kind: 'tool'; toolId: string } }>
+  ): void {
+    if (key === 'line') this.lineChoice = id;
+    else this.circleChoice = id;
+    this.paintMerged(MERGED_TOOL_GROUPS.find((g) => g.key === key)!, id, byId);
+    const item = byId.get(id);
+    if (item !== undefined) this.host.run(item.action);
+  }
+
+  private paintMerged(
+    group: { readonly key: 'line' | 'circle'; readonly label: string },
+    id: string,
+    byId: ReadonlyMap<string, MenuItem & { action: { kind: 'tool'; toolId: string } }>
+  ): void {
+    const main = this.mergedBtns.get(group.key);
+    if (main === undefined) return;
+    const label = byId.get(id)?.label ?? group.label;
+    main.textContent = TOOL_GLYPHS[id] ?? label.slice(0, 1);
+    main.title = `${group.label}：${label}（左下角箭头换构造方式）`;
+    main.setAttribute('aria-label', `${group.label}（当前：${label}）`);
+  }
+
+  /**
+   * 「工具文件夹」弹层：13 个语义组 / 62 条工具，内容与构造、度量、变换菜单同源。
+   *
+   * 这里**不把组摊成一列标题 + 工具清单**：组就是二级菜单项，点进去才是该组的工具（三级菜单）。
+   * 于是「更多工具」不再是一张长列表，而是逐级择组——62 条工具摊平时总要滚，逐级一份只有几条。
+   */
+  private openToolFolder(anchor: HTMLElement): void {
+    const groups: { readonly id: string; readonly label: string; readonly tools: MenuItem[] }[] = [];
+    const index = new Map<string, { readonly id: string; readonly label: string; readonly tools: MenuItem[] }>();
+    for (const id of TOOL_MENU_IDS) {
+      for (const item of menuById(id).items) {
+        if (item.action === undefined || item.action.kind !== 'tool') continue;
+        // `groupId`/`groupTitle` 由 `menu.ts` 挂在工具项上：组的标题只在每组第一项出现一次
+        const gid = item.groupId ?? `other:${item.id}`;
+        let group = index.get(gid);
+        if (group === undefined) {
+          group = { id: `folder:${gid}`, label: item.groupTitle ?? '其它', tools: [] };
+          index.set(gid, group);
+          groups.push(group);
+        }
+        group.tools.push(item);
       }
-      const b = button(item.label, 'tool-btn');
-      b.dataset['tool'] = item.action.toolId;
-      b.title = item.shortcutHint === undefined ? item.label : `${item.label}（${item.shortcutHint}）`;
-      b.addEventListener('click', () => this.host.run(item.action!));
-      (body ?? frag).appendChild(b);
-      this.toolButtons.set(item.action.toolId, b);
     }
-    this.dom.palette.replaceChildren(frag);
-    this.applyGroupFolds(this.dom.palette);
+    const tree: MenuItem[] = groups.map((g) => ({ id: g.id, label: g.label, children: g.tools }));
+    this.openMenuId = 'tools';
+    this.popStack = [tree];
+    this.renderPop();
+    const box = anchor.getBoundingClientRect();
+    this.placePop(Math.round(box.right + 4), Math.round(box.top));
+    this.dom.pop.setAttribute('role', 'menu');
+    this.syncMenuStates();
   }
 
   /**
@@ -232,39 +382,169 @@ export class Chrome {
 
   /** 文档、选择集、偏好任一变动之后调它。整个界面是这几份数据的函数（第 3 节 #75 的 DOM 侧版本） */
   sync(): void {
-    const host = this.host;
-    const input = host.panelInput();
+    const input = this.host.panelInput();
     this.applyLayout();
     this.syncTabs();
     this.syncTitles();
-    this.syncMenuStates();
+    this.syncPaletteState();
     this.syncProps(input);
     this.syncObjects(input);
+    this.syncMenuStates();
     this.syncReadout(input);
   }
 
-  /** 面板显隐 / 折叠 / 尺寸：像素只从 `UiPrefs` 出来，写进 CSS 变量（禁止事项 4） */
+  /** 合并工具组记住「上次选的子类」：工具从菜单/快捷键切过去时，主按钮也跟着换字形 */
+  private syncPaletteState(): void {
+    const current = this.dom.root.dataset['tool'] ?? '';
+    for (const group of MERGED_TOOL_GROUPS) {
+      const active = group.members.includes(current);
+      if (active) {
+        if (group.key === 'line') this.lineChoice = current;
+        else this.circleChoice = current;
+      }
+      const main = this.mergedBtns.get(group.key);
+      if (main !== undefined) main.classList.toggle('active', active);
+    }
+    this.paintMerged(MERGED_TOOL_GROUPS[0]!, this.lineChoice, this.mergedItems);
+    this.paintMerged(MERGED_TOOL_GROUPS[1]!, this.circleChoice, this.mergedItems);
+    const board = this.dom.root.dataset['board'] ?? 'select';
+    for (const b of this.boardBtns) b.classList.toggle('active', b.dataset['board'] === board);
+  }
+
+  /** 区带显隐：只剩菜单栏 / 标签栏 / 状态栏三条（工具图标条常驻） */
   private applyLayout(): void {
     const prefs = this.host.prefs;
     const root = this.dom.root;
     root.classList.toggle('presentation', this.host.presentation);
-    root.style.setProperty('--tools-w', `${prefs.panels[TOOL_PANEL].width}px`);
-    root.style.setProperty('--props-h', `${prefs.panels[PROP_PANEL].height}px`);
-    root.style.setProperty('--objects-h', `${prefs.panels[OBJ_PANEL].height}px`);
-    root.style.setProperty('--dock-w', `${Math.max(prefs.panels[PROP_PANEL].width, prefs.panels[OBJ_PANEL].width)}px`);
-    for (const id of [TOOL_PANEL, PROP_PANEL, OBJ_PANEL] as const) {
-      const l = prefs.panels[id];
-      root.classList.toggle(`hide-${id}`, !l.visible);
-      root.classList.toggle(`fold-${id}`, l.collapsed);
-    }
-    for (const [id, b] of Array.from(this.railButtons)) {
-      const l = prefs.panels[id];
-      b.classList.toggle('on', l.visible && !l.collapsed);
-      b.setAttribute('aria-pressed', String(l.visible));
-    }
     this.dom.menubar.classList.toggle('hidden', !prefs.chrome.menubar);
     this.dom.tabs.classList.toggle('hidden', !prefs.chrome.tabbar);
     this.dom.strip.classList.toggle('hidden', !prefs.chrome.statusbar);
+  }
+
+  /**
+   * 右侧颜色与属性栏。行由 `ui/panel.ts` 的 `propertyGroups` 给：无选择时是页面属性，
+   * 选中一个对象时是该对象的常规与样式（颜色、线宽、线型、字号…），多选时只留公共项。
+   *
+   * 正在这一栏里打字/取色时不重建：原生取色器边拖边发 `input`，
+   * 每发一次就把 DOM 换掉等于把它自己关掉。值已经写进模型，离开控件后的下一次 `sync` 自然对齐。
+   */
+  private syncProps(input: PanelInput): void {
+    const props = this.dom.props;
+    // 只在文本 / 数字 / 取色控件里时跳过重建：原生取色器边拖边发 `input`，每换一次 DOM 就等于把它自己关掉。
+    // 勾选框与下拉框不在此列——「可见」这一行会顺手把对象移出选择集，不重建就会留下一排对不上的行。
+    const active = document.activeElement;
+    if (active instanceof HTMLInputElement && props.contains(active) && active.type !== 'checkbox') return;
+    const frag = document.createDocumentFragment();
+    for (const g of propertyGroups(input)) {
+      const sec = document.createElement('section');
+      sec.className = 'group';
+      sec.dataset['group'] = g.id;
+      const h = document.createElement('h3');
+      h.textContent = g.title;
+      sec.appendChild(h);
+      for (const r of g.rows) sec.appendChild(rowControl(r, (a) => this.host.run(a)));
+      frag.appendChild(sec);
+    }
+    props.replaceChildren(frag);
+  }
+
+  /**
+   * 右栏下部的对象列表：一行一个已画出的对象，点行选中（Shift 加选），两只小按钮改可见与锁定。
+   *
+   * 它与上面的属性栏同源（`ui/panel.ts` 的 `objectRows`），所以「清单里有什么」与「画布上有什么」
+   * 不会各说一套。指纹没变就不重建：拖动时 `sync` 每帧都跑，整表重建会把滚动位置每帧打回顶。
+   */
+  private syncObjects(input: PanelInput): void {
+    const rows = objectRows(input);
+    const sig = rows.map((r) => `${r.id}:${r.name}:${r.typeName}:${r.visible ? 1 : 0}:${r.locked ? 1 : 0}:${r.selected ? 1 : 0}:${r.invalid ? 1 : 0}:${r.color}`).join('|');
+    if (sig === this.objectSig) return;
+    this.objectSig = sig;
+
+    const scroll = this.dom.objects.querySelector<HTMLElement>('.obj-list')?.scrollTop ?? 0;
+    const head = document.createElement('div');
+    head.className = 'obj-head';
+    const title = document.createElement('span');
+    title.className = 'obj-title';
+    title.textContent = '对象';
+    const count = document.createElement('span');
+    count.className = 'obj-count';
+    count.textContent = `${rows.length} 个`;
+    head.append(title, count);
+
+    const list = document.createElement('div');
+    list.className = 'obj-list';
+    if (rows.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'obj-empty';
+      empty.textContent = '还没有画出对象';
+      list.appendChild(empty);
+    }
+    for (const r of rows) list.appendChild(this.objectRow(r));
+
+    this.dom.objects.replaceChildren(head, list);
+    list.scrollTop = scroll;
+  }
+
+  private objectRow(r: ReturnType<typeof objectRows>[number]): HTMLElement {
+    const rowEl = document.createElement('div');
+    rowEl.className = 'obj-row';
+    if (r.selected) rowEl.classList.add('selected');
+    if (!r.visible) rowEl.classList.add('off');
+    if (r.locked) rowEl.classList.add('locked');
+    if (r.invalid) rowEl.classList.add('invalid');
+    rowEl.dataset['obj'] = String(r.id);
+    rowEl.tabIndex = 0;
+    rowEl.setAttribute('role', 'button');
+    rowEl.setAttribute('aria-pressed', String(r.selected));
+    rowEl.title = `${r.name} · ${r.typeName}`;
+    const pick = (shift: boolean): void => {
+      this.host.run(shift ? { ...r.selectAction, on: 'toggle' } : r.selectAction);
+    };
+    rowEl.addEventListener('click', (e) => pick(e.shiftKey));
+    rowEl.addEventListener('keydown', (e) => {
+      if (e.target !== rowEl || (e.key !== 'Enter' && e.key !== ' ')) return;
+      e.preventDefault();
+      pick(e.shiftKey);
+    });
+
+    const dot = document.createElement('span');
+    dot.className = 'obj-dot';
+    dot.style.background = rgbaToCss(r.color);
+    const name = document.createElement('span');
+    name.className = 'obj-name';
+    name.textContent = r.name;
+    const type = document.createElement('span');
+    type.className = 'obj-type';
+    type.textContent = r.typeName;
+
+    const eye = button(r.visible ? '◉' : '◌', 'obj-eye');
+    eye.dataset['objVisible'] = String(r.id);
+    eye.title = r.visible ? '隐藏这个对象' : '显示这个对象';
+    eye.setAttribute('aria-label', eye.title);
+    eye.setAttribute('aria-pressed', String(r.visible));
+    eye.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.runRowAction(r, 'visible');
+    });
+
+    const lock = button('锁', 'obj-lock');
+    lock.dataset['objLocked'] = String(r.id);
+    lock.title = r.locked ? '解锁这个对象' : '锁定这个对象';
+    lock.setAttribute('aria-label', lock.title);
+    lock.setAttribute('aria-pressed', String(r.locked));
+    lock.addEventListener('click', (e) => {
+      e.stopPropagation();
+      this.runRowAction(r, 'locked');
+    });
+
+    rowEl.append(dot, name, type, eye, lock);
+    return rowEl;
+  }
+
+  /** 列表行上的按钮只发这一行自己的动作（不读当前选择集）：隐藏/锁定必须落到被点的那一行 */
+  private runRowAction(r: ReturnType<typeof objectRows>[number], op: 'visible' | 'locked'): void {
+    const action = r.actions.find((a) => a.kind === 'object' && a.op === op);
+    if (action !== undefined) this.host.run(action);
   }
 
   private syncTitles(): void {
@@ -325,74 +605,6 @@ export class Chrome {
     }
   }
 
-  private syncProps(input: ReturnType<ShellHost['panelInput']>): void {
-    // 焦点还在面板里就别重画：换掉一个 `<input type=color>` 会连带关掉它的取色器，
-    // 而取色器是边拖边发 `input` 的——每发一次就重建一次，等于用户拖不动那个色轮
-    if (isEditingIn(this.dom.props)) return;
-    const groups = propertyGroups(input);
-    const frag = document.createDocumentFragment();
-    for (const g of groups) {
-      const box = document.createElement('section');
-      box.className = 'group';
-      box.dataset['group'] = g.id;
-      const h = document.createElement('h3');
-      h.textContent = g.title;
-      box.appendChild(h);
-      for (const r of g.rows) box.appendChild(rowControl(r, (action) => this.host.run(action)));
-      frag.appendChild(box);
-    }
-    this.dom.props.replaceChildren(frag);
-  }
-
-  private syncObjects(input: ReturnType<ShellHost['panelInput']>): void {
-    const rows = objectRows(input);
-    const frag = document.createDocumentFragment();
-    for (const r of rows) frag.appendChild(this.objectNode(r));
-    if (rows.length === 0) {
-      const empty = document.createElement('p');
-      empty.className = 'empty';
-      empty.textContent = '这一页还没有可显示的对象';
-      frag.appendChild(empty);
-    }
-    this.dom.objects.replaceChildren(frag);
-  }
-
-  private objectNode(r: ObjectRow): HTMLElement {
-    const li = document.createElement('div');
-    li.className = 'obj';
-    li.dataset['id'] = String(r.id);
-    li.classList.toggle('sel', r.selected);
-    li.classList.toggle('invalid', r.invalid);
-    const sw = document.createElement('span');
-    sw.className = 'swatch-dot';
-    sw.style.background = rgbaToCss(r.color);
-    li.appendChild(sw);
-    const name = document.createElement('button');
-    name.type = 'button';
-    name.className = 'obj-name';
-    name.textContent = r.name;
-    name.title = `${r.typeName} #${r.id}${r.invalid ? '（已失效，保留最后有效几何）' : ''}`;
-    name.addEventListener('click', (e) => {
-      const a = r.selectAction;
-      // Shift = 加选（2.12）：同一份行数据，只是把动作换成 toggle——`actionKey` 因此不变（#84）
-      this.host.run(e.shiftKey && a.kind === 'object' ? { ...a, on: 'toggle' } : a);
-    });
-    li.appendChild(name);
-    const type = document.createElement('span');
-    type.className = 'obj-type mono';
-    type.textContent = r.typeName;
-    li.appendChild(type);
-    for (const a of r.actions) {
-      const b = button(opGlyph(a), 'obj-btn');
-      const op = a.kind === 'object' ? a.op : '';
-      b.title = op === 'visible' ? (r.visible ? '隐藏' : '显示') : op === 'locked' ? (r.locked ? '解锁' : '锁定') : '删除';
-      b.classList.toggle('off', op === 'visible' ? !r.visible : op === 'locked' ? !r.locked : false);
-      b.addEventListener('click', () => this.host.run(a));
-      li.appendChild(b);
-    }
-    return li;
-  }
-
   private syncReadout(input: ReturnType<ShellHost['panelInput']>): void {
     // 不用百分比：#52 把 1:1 定成「1 世界单位 = 1 CSS 像素」，而默认取景是 40 px/单位，
     // 于是默认值会显示成 4000%——一个用户不会相信的数。直接报那两个量纲相除的结果
@@ -420,9 +632,9 @@ export class Chrome {
   /* ------------------------------------------------------------------ 浮层 */
 
   private openMenu(menuId: MenuId): void {
-    const menu = menuById(menuId);
+    // 菜单栏展开的是呈现投影（构造只放基础构造）；完整模型 `menuById` 留给工具文件夹与查询
     this.openMenuId = menuId;
-    this.popStack = [menu.items];
+    this.popStack = [menuBarItems(menuId)];
     this.renderPop();
     const anchor = this.menuButtons.get(menuId);
     if (anchor !== undefined) {
@@ -513,8 +725,7 @@ export class Chrome {
     const toggle = (): void => {
       if (this.collapsedGroups.has(gid)) this.collapsedGroups.delete(gid);
       else this.collapsedGroups.add(gid);
-      // 同一组可能同时出现在工具箱与菜单浮层里，两处一起跟随
-      this.applyGroupFolds(this.dom.palette);
+      // 同一组可能同时出现在「工具文件夹」与「构造」等菜单浮层里，两处一起跟随
       this.applyGroupFolds(this.dom.pop);
     };
     head.addEventListener('click', toggle);
@@ -608,60 +819,15 @@ export class Chrome {
     this.dom.pop.replaceChildren();
     for (const [, b] of Array.from(this.menuButtons)) b.classList.remove('open');
   }
-
-  /* -------------------------------------------------------------- 面板拖拽 */
-
-  /**
-   * 分隔条由 `main.ts` 在装配时挂：`panel` 是哪一块、`axis` 决定拉宽还是拉高。
-   * 拖完才落盘（`setPrefs` 里写 localStorage），拖动过程中只改 CSS 变量——
-   * 一次拖动产生几百个 pointermove，若每条都写 localStorage，偏好文件会被写成一份日志。
-   */
-  beginResize(panel: PanelId, axis: 'x' | 'y', startPx: number): void {
-    const l = this.host.prefs.panels[panel];
-    this.resizing = { panel, axis, from: axis === 'x' ? l.width : l.height, start: startPx };
-    // 拖动期间关掉面板动效：分隔条必须贴在光标上，慢 180ms 就被读成「卡」而不是「动效」（4.4）
-    this.dom.root.classList.add('resizing');
-  }
-
-  dragResize(px: number): void {
-    const r = this.resizing;
-    if (r === null) return;
-    const limits = PANEL_SIZE_LIMITS[r.panel];
-    const size = clamp(r.from + (px - r.start), r.axis === 'x' ? limits.minWidth : limits.minHeight, r.axis === 'x' ? limits.maxWidth : limits.maxHeight);
-    // 拖动期间只动 CSS：偏好等松手再写，避免每次 pointermove 都落一次盘。
-    // 工具栏只拖宽——它的高由画布那一行决定，写一个没人读的 `--tools-h` 会变成「拖动了、其实什么都没发生」（#97）
-    this.dom.root.style.setProperty(r.axis === 'x' ? (r.panel === PROP_PANEL || r.panel === OBJ_PANEL ? '--dock-w' : '--tools-w') : r.panel === PROP_PANEL ? '--props-h' : '--objects-h', `${size}px`);
-  }
-
-  endResize(px: number): void {
-    const r = this.resizing;
-    if (r === null) return;
-    this.resizing = null;
-    this.dom.root.classList.remove('resizing');
-    const limits = PANEL_SIZE_LIMITS[r.panel];
-    const size = clamp(r.from + (px - r.start), r.axis === 'x' ? limits.minWidth : limits.minHeight, r.axis === 'x' ? limits.maxWidth : limits.maxHeight);
-    const l = this.host.prefs.panels[r.panel];
-    const next: PanelLayout = r.axis === 'x' ? { ...l, width: size } : { ...l, height: size };
-    this.host.setPrefs({ ...this.host.prefs, panels: { ...this.host.prefs.panels, [r.panel]: next } });
-  }
 }
 
 function isMenuBarNode(bar: HTMLElement, n: Node): boolean {
   return bar === n || bar.contains(n);
 }
 
-function clamp(v: number, lo: number, hi: number): number {
-  return Math.min(hi, Math.max(lo, v));
-}
-
 /** 编号认不出来时退回「无格线」：读到的 `grid_mode` 属数据问题，界面不该因此起不来 */
 function gridModeName(code: number): GridModeName {
   return gridModeNameOf(code) ?? 'none';
-}
-
-function opGlyph(action: UiAction): string {
-  if (action.kind !== 'object') return '·';
-  return action.op === 'visible' ? '👁' : action.op === 'locked' ? '🔒' : action.op === 'delete' ? '✕' : '·';
 }
 
 /** `syncMenuStates` 要按 DOM 找回那条动作：点击时把 action 存在节点上，避免第二次推导（推导规则只该有一处） */

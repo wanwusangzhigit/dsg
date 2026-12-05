@@ -8,7 +8,7 @@ import { parse } from '../src/core/expression/parse';
 import type { ExprToken } from '../src/core/expression/rpn';
 
 /**
- * 拖动重算的性能基线（agents.md 7.3：1000 对象规模下 60fps，即每帧预算 16.6ms）。
+ * 拖动重算的性能基线（内部规范 7.3：1000 对象规模下 60fps，即每帧预算 16.6ms）。
  * 只测内核的重算，渲染层尚未实现；用 `npm run bench` 运行，不进默认测试集。
  */
 

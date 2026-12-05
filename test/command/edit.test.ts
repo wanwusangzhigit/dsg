@@ -1,5 +1,5 @@
 /**
- * `commit()` 与 `EditCommand`（agents.md 第 6 章、裁决 #98 与 #100）。
+ * `commit()` 与 `EditCommand`（内部规范 第 6 章、裁决 #98 与 #100）。
  *
  * 这里测的是「一次修改怎么变成撤销栈里的那一格」，不涉及鼠标事件（那是 `intents.test.ts`）
  * 也不涉及栈的走法（那是 `history.test.ts`）。钉住的四件事：

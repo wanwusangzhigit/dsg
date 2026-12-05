@@ -7,9 +7,30 @@
  */
 import { contextBridge, ipcRenderer } from 'electron';
 
+/**
+ * 原生菜单 → 页面。回调保存在 preload 的隔离世界里，页面只拿到 `onCommand` 这个注册口。
+ * 主进程发来的是短命令名（`open` / `save` / `undo` / `presentation` …），
+ * 由 `src/shell/main.ts` 映射到与页面菜单同一套 `UiAction`。
+ */
+const commandListeners = new Set();
+ipcRenderer.on('desktop:command', (_e, command) => {
+  for (const cb of commandListeners) {
+    try {
+      cb(command);
+    } catch {
+      /* 单个菜单动作失败不该带崩整个壳 */
+    }
+  }
+});
+
 contextBridge.exposeInMainWorld('desktop', {
   saveFile: (name, bytes) => ipcRenderer.invoke('desktop:saveFile', { name, bytes }),
   loadPrefs: () => ipcRenderer.sendSync('desktop:loadPrefs'),
   savePrefs: (raw) => ipcRenderer.send('desktop:savePrefs', raw),
-  printToPdf: () => ipcRenderer.invoke('desktop:printToPdf')
+  printToPdf: () => ipcRenderer.invoke('desktop:printToPdf'),
+  onCommand: (cb) => {
+    commandListeners.add(cb);
+  },
+  /** 进入/退出演示时让主进程全屏并搬到「演示显示器」 */
+  presentation: (on) => ipcRenderer.send('desktop:presentation', { on })
 });

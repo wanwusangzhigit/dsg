@@ -1,9 +1,32 @@
 {
   "name": "dsg-sketchpad",
   "version": "0.0.1",
-  "private": true,
   "type": "module",
-  "description": "几何画板（重制版）— 动态几何环境",
+  "description": "几何画板（重制版）— 动态几何环境，含 .dsg → SVG / PNG 的渲染 API 与命令行",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    },
+    "./png": {
+      "types": "./dist/png.d.ts",
+      "import": "./dist/png.js"
+    },
+    "./package.json": "./package.json"
+  },
+  "bin": {
+    "dsg-render": "./bin/dsg-render.mjs"
+  },
+  "files": [
+    "dist",
+    "bin",
+    "examples"
+  ],
+  "engines": {
+    "node": ">=20"
+  },
   "scripts": {
     "test": "vitest run",
     "test:quick": "vitest run --exclude 'test/core/fuzz.test.ts'",
@@ -12,6 +35,12 @@
     "typecheck": "tsc --noEmit",
     "typecheck:web": "tsc -p tsconfig.web.json --noEmit",
     "dev:web": "node tools/devserver.mjs",
+    "dev:web:public": "HOST=0.0.0.0 node tools/devserver.mjs",
+    "build:web": "node tools/buildweb.mjs",
+    "build:pkg": "node tools/buildpkg.mjs && tsc -p tsconfig.build.json",
+    "build": "npm run build:pkg",
+    "prepack": "npm run build:pkg",
+    "render": "node bin/dsg-render.mjs",
     "dev:desktop": "npm --prefix desktop start",
     "verify:web": "node tools/devserver.mjs & S=$!; sleep 1; node tools/shot.mjs; RC=$?; kill $S; exit $RC",
     "verify:desktop": "npm --prefix desktop run verify",
@@ -20,5 +49,8 @@
   "devDependencies": {
     "typescript": "^5.9.3",
     "vitest": "^2.1.9"
+  },
+  "optionalDependencies": {
+    "@napi-rs/canvas": "^1.2.0"
   }
 }

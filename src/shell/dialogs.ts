@@ -1,5 +1,5 @@
 /**
- * 对话框（M4-G-2，agents.md 4.1 / 4.2 / 4.6）。
+ * 对话框（M4-G-2，内部规范 4.1 / 4.2 / 4.6）。
  *
  * 这个文件只干一件事：把「需要一整个表单才能说完的事」摆成模态，然后把用户填的那个值
  * 交回**同一批** `UiAction`（#84）。于是这里有四条规矩：
@@ -17,12 +17,14 @@
 import { defaultMeta } from '../io/gsb/model';
 import { copyPng, encodeUtf8, outputBytes, pdfBytesOf, readGsbFile } from './exports';
 import { desktopBridge } from './desktop';
-import { PANEL_IDS, type UiAction } from '../ui/action';
-import { PANEL_TITLES, collectPending, labelOfActionKey, menuById } from '../ui/menu';
+import type { UiAction } from '../ui/action';
+import type { Vec2 } from '../core/geometry/vec2';
+import { collectPending, labelOfActionKey, menuById } from '../ui/menu';
 import { animationGroups, documentRows, iterationGroups, propertyGroups } from '../ui/panel';
-import { PANEL_SIZE_LIMITS, defaultPrefs, type DockSide, type UiPrefs } from '../ui/prefs';
+import { defaultPrefs, type UiPrefs } from '../ui/prefs';
 import { defaultShortcuts, isBindable, shortcutCollisions } from '../ui/shortcuts';
 import type { ShellHost } from './host';
+import { MAX_DIVISIONS, MIN_DIVISIONS } from '../interaction/tools';
 import { isEditingIn, makeButton, rowControl } from './row_control';
 
 /** 「快捷键与手势…」里那一栏手势。逐条对应 `shell/app.ts` 真实实现了的输入路径（不写没有的手势） */
@@ -36,13 +38,19 @@ const GESTURES: readonly { readonly name: string; readonly detail: string }[] = 
   { name: 'Esc', detail: '中止当前构造与框选；Enter 结束文本输入' }
 ];
 
-/** 停靠方位的显示名。可选方位的清单住在 `ui/prefs.ts`（`DOCKS`），这里只负责说成人话 */
-const DOCK_LABELS: Record<DockSide, string> = { left: '左', right: '右', top: '上', bottom: '下', float: '浮动' };
+type DialogArgs = {
+  readonly ids?: readonly number[];
+  /** 「插入文字」的落点（世界坐标） */
+  readonly point?: Vec2;
+  /** 「编辑文字」的目标 id：省略 = 新建 */
+  readonly id?: number;
+  readonly text?: string;
+};
 
 export class Dialogs {
   private current: string | null = null;
   /** 打开时带上来的参数（「对象属性…」的 id 集）。留着是因为重建必须拿得到同一份，不能猜 */
-  private args: { readonly ids?: readonly number[] } | undefined;
+  private args: DialogArgs | undefined;
 
   constructor(
     private readonly host: ShellHost,
@@ -62,7 +70,7 @@ export class Dialogs {
     return this.current;
   }
 
-  open(which: string, args?: { readonly ids?: readonly number[] }): void {
+  open(which: string, args?: DialogArgs): void {
     this.current = which;
     this.args = args;
     this.render();
@@ -113,10 +121,10 @@ export class Dialogs {
     if (this.current !== null && !isEditingIn(this.layer)) this.render();
   }
 
-  private build(which: string, args?: { readonly ids?: readonly number[] }): HTMLElement {
+  private build(which: string, args?: DialogArgs): HTMLElement {
     switch (which) {
       case 'documentOptions':
-        return this.card('文档属性', this.documentBody(), '改动即时生效；口径属文档，会随 `.gsb` 一起保存');
+        return this.card('文档属性', this.documentBody(), '改动即时生效；口径属文档，会随 `.dsg` 一起保存');
       case 'objectProperties':
         return this.card('对象属性', this.objectBody(args?.ids), null);
       case 'shortcuts':
@@ -125,11 +133,15 @@ export class Dialogs {
         return this.card('偏好设置', this.preferencesBody(), '布局与快捷键都存在用户偏好里，与文档数据分离（4.2）');
       case 'label':
         return this.card('编辑标签 / 文本', this.labelBody(args?.ids ?? []), null);
+      case 'presentExit':
+        return this.card('退出演示模式', this.presentExitBody(), '「关闭」等同于留在这里继续演示');
       case 'animate':
         // 「动画配置台」（2.15）。逐格配置在这里，全局控制在「显示」菜单上也有平铺项：对话框是那个「配一次看一路」的地方
-        return this.card('动画', this.animateBody(), '「报名」与对象自带的倍率随 `.gsb` 保存；时长、循环、缓动与这里的整体倍率属会话（#116）');
+        return this.card('动画', this.animateBody(), '「报名」与对象自带的倍率随 `.dsg` 保存；时长、循环、缓动与这里的整体倍率属会话（#116）');
       case 'iterTable':
-        return this.card('迭代表', this.iterBody(), '深度与深度来源都在对象的 payload 里，随 `.gsb` 保存；分级着色由渲染层按层数取');
+        return this.card('迭代表', this.iterBody(), '深度与深度来源都在对象的 payload 里，随 `.dsg` 保存；分级着色由渲染层按层数取');
+      case 'divisions':
+        return this.card('等分份数', this.divisionsBody(), '份数属会话设置（默认 3），不进文档；每次选中 n 等分工具都会再问一次');
       case 'renamePage':
         return this.card('重命名页面', this.renamePageBody(), '页名只写进 PAGE，不参与对象编号（8.4）');
       case 'about':
@@ -141,7 +153,7 @@ export class Dialogs {
       // 保存与另存为在浏览器里是同一个动作（没有「当前路径」），说明写清楚而不是留两个一样的空壳。
       case 'save':
       case 'saveAs':
-        return this.card('保存文档', this.saveBody(), '浏览器里保存 = 下载一份 .gsb；Electron 落地后「保存」写回当前路径');
+        return this.card('保存文档', this.saveBody(), '浏览器里保存 = 下载一份 .dsg；Electron 落地后「保存」写回当前路径');
       case 'exportPng':
         return this.card('导出图片', this.exportBody(), 'SVG 按图层分组保留结构；PNG 重放画布那一帧，倍率只改分辨率');
       case 'copyImage':
@@ -163,14 +175,14 @@ export class Dialogs {
     for (const r of documentRows(this.host.panelInput().document)) box.appendChild(rowControl(r, (a) => this.run(a)));
     const why = document.createElement('p');
     why.className = 'note';
-    why.textContent = '这几项是整页的度量约定（#87）：属性面板只管「这个对象长什么样」，口径归这里。';
+    why.textContent = '这几项是整页的度量约定（#87）：对象属性只管「这个对象长什么样」，口径归这里。';
     box.appendChild(why);
     return box;
   }
 
   /**
-   * 「对象属性…」就是把属性面板的那几组行换个地方摆（同一份 `propertyGroups`、同一个控件工厂）。
-   * 这不是冗余而是 4.1 的要求：面板可以被人收起，菜单里那条入口必须照样能改到同样的东西。
+   * 「对象属性…」：与右侧颜色与属性栏同源（同一份 `propertyGroups`、同一个控件工厂）。
+   * 右栏常显，这个对话框是多选属性与深窄窗口下的备用入口。
    */
   private objectBody(ids: readonly number[] | undefined): HTMLElement {
     const host = this.host;
@@ -181,12 +193,8 @@ export class Dialogs {
     if (picked.length === 0) {
       const p = document.createElement('p');
       p.className = 'note';
-      p.textContent = '还没有选中对象。在画布上点一下，或在对象列表里选一行。';
+      p.textContent = '还没有选中对象。先在画布上点一下，再从「显示 › 对象属性…」打开这里。';
       box.appendChild(p);
-      box.appendChild(rowControl(
-        { key: 'dlg:objects', label: '打开对象列表', kind: 'action', value: '', action: { kind: 'panel', panel: 'objects', op: 'show' } },
-        (a) => this.run(a)
-      ));
       return box;
     }
     const groups = propertyGroups({ ...input, selection: picked });
@@ -347,7 +355,7 @@ export class Dialogs {
     return box;
   }
 
-  /** 偏好设置：区带显隐 + 每块面板的显隐 / 折叠 / 停靠 / 尺寸 + 两条退路（重置布局、恢复全部默认） */
+  /** 偏好设置：区带显隐 + 两条退路（重置布局、恢复全部默认） */
   private preferencesBody(): HTMLElement {
     const host = this.host;
     const box = document.createElement('div');
@@ -382,80 +390,15 @@ export class Dialogs {
     }
     box.appendChild(chrome);
 
-    for (const id of PANEL_IDS) {
-      const layout = host.prefs.panels[id];
-      const sec = document.createElement('section');
-      sec.className = 'group';
-      sec.dataset['panel'] = id;
-      const h = document.createElement('h3');
-      h.textContent = PANEL_TITLES[id];
-      sec.appendChild(h);
-
-      // 现读现改：`layout` 是这张卡片建好时的那一份，用户在此之前又翻了显隐/折叠的话，
-      // 拿它做底会把新状态盖回去（同一份值不该有两个来源，#86）
-      const patch = (next: Partial<typeof layout>): void => {
-        const now = host.prefs.panels[id];
-        write({ ...host.prefs, panels: { ...host.prefs.panels, [id]: { ...now, ...next } } });
-      };
-
-      sec.appendChild(rowControl(
-        { key: `pref:${id}:visible`, label: '显示', kind: 'bool', value: layout.visible, action: { kind: 'panel', panel: id, op: 'toggle' } },
-        (a) => this.run(a)
-      ));
-      sec.appendChild(rowControl(
-        { key: `pref:${id}:collapsed`, label: '折叠成图标栏', kind: 'bool', value: layout.collapsed, action: { kind: 'panel', panel: id, op: 'toggleCollapse' } },
-        (a) => this.run(a)
-      ));
-
-      // 这两格是真控件，但今天改了不重排：布局只有「左＝工具栏 / 右＝面板」两条区带，
-      // 把面板搬到上/下/浮动还没做。留一个能选、选了没反应的下拉框比少这一格坏得多——
-      // 用户会以为布局已经改了，然后去别处找设置（#97）
-      sec.appendChild(rowControl(
-        { key: `pref:${id}:dock`, label: '停靠', kind: 'readonly', value: DOCK_LABELS[layout.dock], action: { kind: 'panel', panel: id, op: 'show' }, disabled: `当前${DOCK_LABELS[layout.dock]} · 区带重排还没做，这个值先存着` },
-        (a) => this.run(a)
-      ));
-
-      const limits = PANEL_SIZE_LIMITS[id];
-      for (const [field, label, lo, hi] of [
-        ['width', '宽', limits.minWidth, limits.maxWidth],
-        ['height', '高', limits.minHeight, limits.maxHeight]
-      ] as const) {
-        // 工具栏占满画布那一行，它的高由网格行决定，`tools.height` 因此只是存着的一份历史值；
-        // 右侧那两块的「高」是 dock 里的 flex-basis，写了就变（另见 LAYOUT.md 的「哪些字段今天真的有效」）
-        if (field === 'height' && id === 'tools') {
-          sec.appendChild(rowControl(
-            { key: `pref:${id}:height`, label, kind: 'readonly', value: layout.height, action: { kind: 'panel', panel: id, op: 'show' }, disabled: '工具栏跟着画布那一行长高，这个数暂时没用到' },
-            (a) => this.run(a)
-          ));
-          continue;
-        }
-        const line = document.createElement('div');
-        line.className = 'row row-number';
-        line.dataset['row'] = `pref:${id}:${field}`;
-        const lab = document.createElement('label');
-        lab.textContent = label;
-        line.appendChild(lab);
-        const inp = document.createElement('input');
-        inp.type = 'number';
-        inp.min = String(lo);
-        inp.max = String(hi);
-        inp.value = String(layout[field]);
-        inp.dataset['value'] = String(layout[field]);
-        inp.addEventListener('change', () => {
-          const raw = Number(inp.value);
-          const v = Number.isFinite(raw) ? Math.min(hi, Math.max(lo, raw)) : layout[field];
-          inp.value = String(v);
-          patch({ [field]: v });
-        });
-        line.appendChild(inp);
-        const px = document.createElement('span');
-        px.className = 'unit';
-        px.textContent = 'px';
-        line.appendChild(px);
-        sec.appendChild(line);
-      }
-      box.appendChild(sec);
-    }
+    const panels = document.createElement('section');
+    panels.className = 'group';
+    const ph = document.createElement('h3');
+    ph.textContent = '工具条';
+    const pnote = document.createElement('p');
+    pnote.className = 'note';
+    pnote.textContent = '左侧工具条固定为 44px 图标列，右侧颜色与属性栏固定 260px（下半是对象列表）；两栏都从同一份 ui/menu 与 ui/panel 数据投影，不再单独配置停靠与宽度。';
+    panels.append(ph, pnote);
+    box.appendChild(panels);
 
     box.appendChild(rowControl(
       { key: 'pref:resetLayout', label: '重置界面布局', kind: 'action', value: '', action: { kind: 'panel', panel: 'all', op: 'resetLayout' } },
@@ -523,6 +466,33 @@ export class Dialogs {
     return box;
   }
 
+  /** 退出演示的三选一：保存改动 / 不保存（回滚）/ 取消 */
+  private presentExitBody(): HTMLElement {
+    const box = document.createElement('div');
+    box.className = 'form';
+    const p = document.createElement('p');
+    p.className = 'hint';
+    p.textContent = '演示期间移动了图形、写了笔迹或添加了文字。退出前要把它们保存下来吗？';
+    box.appendChild(p);
+    const foot = document.createElement('div');
+    foot.className = 'foot';
+    const save = makeButton('保存改动并退出', 'primary');
+    save.addEventListener('click', () => {
+      this.host.confirmExitPresentation('save');
+      this.close();
+    });
+    const discard = makeButton('不保存（撤销演示期间的改动）', 'row-action');
+    discard.addEventListener('click', () => {
+      this.host.confirmExitPresentation('discard');
+      this.close();
+    });
+    const cancel = makeButton('取消', 'row-action');
+    cancel.addEventListener('click', () => this.close());
+    foot.append(save, discard, cancel);
+    box.appendChild(foot);
+    return box;
+  }
+
   /**
    * 「重命名页面…」：一格文本 + 确定，与「编辑标签」同一个形状（4.1 的两步之内）。
    * 这里**不查名字撞车**：页名唯一不是格式要求，两个页同名是用户自己打的字，
@@ -572,7 +542,7 @@ export class Dialogs {
       return p;
     };
     add('title', '几何画板（重制版）');
-    add('mono', `版本 ${defaultMeta().appVersion} · 文档格式 .gsb`);
+    add('mono', `版本 ${defaultMeta().appVersion} · 文档格式 .dsg`);
     add('note', '动态几何环境：作图与验证分离，度量值实时跟随拖动。');
     add('note', '完全离线运行，不联网、不加载外部资源。');
     box.appendChild(rowControl(
@@ -584,6 +554,42 @@ export class Dialogs {
 
   /** 待接的对话框：文案取自菜单模型，不在这里重抄一遍待办（文件头规矩 2） */
   /* ------------------------------------------------------- M6 写出侧（#126） */
+
+  /** 「等分份数」：n 是会话设置，确认后下一次点线段/角就按这个份数出对象 */
+  private divisionsBody(): HTMLElement {
+    const box = document.createElement('div');
+    box.className = 'form';
+    const input = document.createElement('input');
+    input.type = 'number';
+    input.min = String(MIN_DIVISIONS);
+    input.max = String(MAX_DIVISIONS);
+    input.step = '1';
+    input.value = String(this.host.divisions);
+    input.dataset['field'] = 'divisions';
+    box.appendChild(this.controlRow('等分份数 n', input));
+
+    const apply = (): void => {
+      const n = Number.parseInt(input.value, 10);
+      if (!Number.isFinite(n)) {
+        input.focus();
+        return;
+      }
+      this.run({ kind: 'divisions', n });
+      this.close();
+    };
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        apply();
+      }
+    });
+    const go = makeButton('确定', 'primary');
+    go.dataset['act'] = 'divisions-ok';
+    go.addEventListener('click', apply);
+    box.appendChild(go);
+    box.appendChild(this.note(`线段 n 等分会生成 n−1 个等分点；角 n 等分会生成 n−1 条等分射线。份数范围 ${MIN_DIVISIONS}–${MAX_DIVISIONS}。`));
+    return box;
+  }
 
   /**
    * 「保存 / 另存为」：浏览器里没有「当前路径」，两者都是下载一份 `.gsb`。
@@ -599,7 +605,7 @@ export class Dialogs {
     input.dataset['field'] = 'name';
     box.appendChild(this.controlRow('文件名', input));
 
-    const go = makeButton('保存 .gsb', 'primary');
+    const go = makeButton('保存 .dsg', 'primary');
     go.dataset['act'] = 'save-gsb';
     go.addEventListener('click', () => void this.doSave(input.value));
     box.appendChild(go);
@@ -611,10 +617,10 @@ export class Dialogs {
   private openBody(): HTMLElement {
     const box = document.createElement('div');
     box.className = 'form';
-    box.appendChild(this.note('选择一份 .gsb 文件。当前文档会被替换：撤销栈清空、动画账作废，但会话剪贴板仍在（#110 / #126）。'));
+    box.appendChild(this.note('选择一份 .dsg 文件。当前文档会被替换：撤销栈清空、动画账作废，但会话剪贴板仍在（#110 / #126）。'));
     const input = document.createElement('input');
     input.type = 'file';
-    input.accept = '.gsb,application/octet-stream';
+    input.accept = '.dsg,application/octet-stream';
     input.dataset['field'] = 'gsb-file';
     box.appendChild(this.controlRow('文件', input));
     input.addEventListener('change', () => {
@@ -679,8 +685,15 @@ export class Dialogs {
 
   private async doSave(rawName: string): Promise<void> {
     const base = rawName.trim() || this.host.exports.name();
-    const ok = await outputBytes(`${base}.gsb`, 'application/octet-stream', this.host.exports.gsb());
-    this.host.notice(ok ? `已保存 ${base}.gsb` : '已取消保存');
+    try {
+      const bytes = this.host.exports.gsb();
+      const ok = await outputBytes(`${base}.dsg`, 'application/octet-stream', bytes);
+      if (ok) this.host.saved(base, bytes);
+      this.host.notice(ok ? `已保存 ${base}.dsg` : '已取消保存');
+    } catch (e) {
+      // 编码失败（例如某格值不再是合法整数）必须说出来：静默的下载按钮看起来就像「点了没反应」
+      this.host.notice(`保存失败：${e instanceof Error ? e.message : String(e)}`);
+    }
   }
 
   private async doExport(format: string, scale: number): Promise<void> {

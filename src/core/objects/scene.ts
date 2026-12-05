@@ -8,10 +8,10 @@ import type { Params, ParamsValue } from './params';
 import { ObjType } from './types';
 
 /**
- * 场景 = 对象表 + 依赖图 + 求值引擎（agents.md 3.1 的「几何内核」层）。
+ * 场景 = 对象表 + 依赖图 + 求值引擎（内部规范 3.1 的「几何内核」层）。
  * 零 UI 依赖，可被单元测试直接驱动。
  *
- * 状态机（agents.md 3.3）：
+ * 状态机（内部规范 3.3）：
  *   valid   —— 本次求值成功，geometry 为本帧结果
  *   invalid —— 本对象求值失败，geometry **冻结为上一次有效结果**供渲染，degenerate 记录原因
  *   stale   —— 某个父对象不是 valid，本对象跳过求值并同样冻结
@@ -79,7 +79,7 @@ function classifyLeftover(e: LoadEntry, byId: ReadonlyMap<number, LoadEntry>, gr
 }
 
 /**
- * 一个对象在某一时刻的**完整内核状态**（agents.md 第 6 章「受影响对象的最小状态快照」里的一格）。
+ * 一个对象在某一时刻的**完整内核状态**（内部规范 第 6 章「受影响对象的最小状态快照」里的一格）。
  *
  * `geometry` 按引用存而不是深拷贝：求值是纯函数、`Geometry` 各处都当不可变值用（渲染层只读、
  * 命中测试只读），复制一份只会让撤销栈吃掉三倍内存而没有任何额外保证。
@@ -184,7 +184,7 @@ export class Scene {
   }
 
   add(params: Params, parents: readonly number[] = []): Result<AddResult> {
-    // id 文档内自增且不复用（agents.md 3.2）
+    // id 文档内自增且不复用（内部规范 3.2）
     const id = this.nextId++;
     const link = this.graph.addNode(id, parents);
     if (!link.ok) return err('invalid_input', { graph: link.error });

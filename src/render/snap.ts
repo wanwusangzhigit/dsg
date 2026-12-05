@@ -1,5 +1,5 @@
 /**
- * 吸附（agents.md 4.3「吸附指示」+ 8.4 DOCS 的 snap_* 三标志）。
+ * 吸附（内部规范 4.3「吸附指示」+ 8.4 DOCS 的 snap_* 三标志）。
  *
  * **不 import `io/`**：这里要的是「一组吸附口径」，不是「`.gsb` 的某个字段」。
  * 文档层（`src/document/`）负责把 `DOCS.snapEnabled/snapToGrid/snapToObject/gridSpacing` 映射成 `SnapOptions`，
