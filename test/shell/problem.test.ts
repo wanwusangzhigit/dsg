@@ -190,10 +190,43 @@ describe('新建作图题目：自动作图', () => {
     expect(Math.min(la, lb, lc)).toBeGreaterThan(0);
   });
 
+  it('圆与直线 / 线段 / 射线相切，切点落在对应范围内', () => {
+    for (const lineKind of ['line', 'segment', 'ray'] as const) {
+      const page = blank();
+      const out = generateProblem(page, [{ kind: 'circleLineTangent', slots: ['a', 'AB'], lineKind }]);
+      expect(out.ok, `${lineKind} 生成失败：${out.message}`).toBe(true);
+
+      const circle = circleByName(page, 'a');
+      const A = pointByName(page, 'A');
+      const B = pointByName(page, 'B');
+      const d = { x: B.x - A.x, y: B.y - A.y };
+      const n = Math.hypot(d.x, d.y);
+      const rel = { x: circle.center.x - A.x, y: circle.center.y - A.y };
+      const distance = Math.abs(d.x * rel.y - d.y * rel.x) / n;
+      const t = (rel.x * d.x + rel.y * d.y) / (n * n);
+
+      expect(Math.abs(distance - circle.r)).toBeLessThan(0.02);
+      if (lineKind === 'segment') {
+        expect(t).toBeGreaterThanOrEqual(0);
+        expect(t).toBeLessThanOrEqual(1);
+      }
+      if (lineKind === 'ray') expect(t).toBeGreaterThanOrEqual(0);
+
+      const kinds = page
+        .items()
+        .filter((item) => item.style.visible && item.geometry !== null)
+        .map((item) => item.geometry!.kind);
+      expect(kinds).toContain(lineKind);
+    }
+  });
+
   it('每一种条件单独出现都能画出来', () => {
     const cases: ProblemCondition[] = [
       { kind: 'circleTangent', slots: ['a', 'b'], tangent: 'external' },
       { kind: 'circleTangent', slots: ['a', 'b'], tangent: 'internal' },
+      { kind: 'circleLineTangent', slots: ['a', 'AB'], lineKind: 'line' },
+      { kind: 'circleLineTangent', slots: ['a', 'AB'], lineKind: 'segment' },
+      { kind: 'circleLineTangent', slots: ['a', 'AB'], lineKind: 'ray' },
       { kind: 'circleIntersect', slots: ['a', 'b'] },
       { kind: 'circleSeparate', slots: ['a', 'b'] },
       { kind: 'equalLength', slots: ['AB', 'CD'] },

@@ -11,6 +11,7 @@ import {
   PROBLEM_META,
   generateProblem,
   parseConditions,
+  type LineKind,
   type ProblemCondition,
   type ProblemKind,
   type TangentMode
@@ -20,6 +21,7 @@ interface Draft {
   kind: ProblemKind;
   values: string[];
   tangent: TangentMode;
+  lineKind: LineKind;
   degrees: string;
 }
 
@@ -36,7 +38,7 @@ export interface ProblemOptions {
 }
 
 function defaultDraft(kind: ProblemKind = 'circleTangent'): Draft {
-  return { kind, values: [...PROBLEM_META[kind].defaults], tangent: 'external', degrees: '60' };
+  return { kind, values: [...PROBLEM_META[kind].defaults], tangent: 'external', lineKind: 'line', degrees: '60' };
 }
 
 export function mountProblem(root: HTMLElement, opts: ProblemOptions): ProblemHandle {
@@ -68,6 +70,7 @@ export function mountProblem(root: HTMLElement, opts: ProblemOptions): ProblemHa
     kind: draft.kind,
     slots: draft.values,
     tangent: draft.tangent,
+    lineKind: draft.lineKind,
     degrees: Number(draft.degrees)
   });
 
@@ -149,6 +152,24 @@ export function mountProblem(root: HTMLElement, opts: ProblemOptions): ProblemHa
         }
         mode.addEventListener('change', () => {
           drafts[index]!.tangent = mode.value === 'internal' ? 'internal' : 'external';
+          showError('');
+        });
+        row.appendChild(mode);
+      }
+
+      if (draft.kind === 'circleLineTangent') {
+        const mode = document.createElement('select');
+        mode.className = 'pc-mode';
+        mode.setAttribute('aria-label', '线的类型');
+        for (const [value, text] of [['line', '直线'], ['segment', '线段'], ['ray', '射线']] as const) {
+          const option = document.createElement('option');
+          option.value = value;
+          option.textContent = text;
+          option.selected = draft.lineKind === value;
+          mode.appendChild(option);
+        }
+        mode.addEventListener('change', () => {
+          drafts[index]!.lineKind = mode.value as LineKind;
           showError('');
         });
         row.appendChild(mode);

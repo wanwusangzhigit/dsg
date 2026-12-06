@@ -30,6 +30,7 @@ import { fitTo, unionBox, type WorldBox } from '../render/viewport';
 
 export type ProblemKind =
   | 'circleTangent'
+  | 'circleLineTangent'
   | 'circleIntersect'
   | 'circleSeparate'
   | 'equalLength'
@@ -49,11 +50,15 @@ export type ProblemKind =
 
 export type TangentMode = 'external' | 'internal';
 
+/** 与圆相切的「线」可以是无限直线、线段或射线 */
+export type LineKind = 'line' | 'segment' | 'ray';
+
 /** 一条条件。`slots` 是用户填的原始名字，生成前由 `parseConditions` 统一校验 / 规范化 */
 export interface ProblemCondition {
   readonly kind: ProblemKind;
   readonly slots: readonly string[];
   readonly tangent?: TangentMode;
+  readonly lineKind?: LineKind;
   readonly degrees?: number;
 }
 
@@ -73,6 +78,13 @@ export const PROBLEM_META: Readonly<Record<ProblemKind, ProblemMeta>> = {
     slotLabels: ['圆', '圆'],
     slotHints: ['a', 'b'],
     defaults: ['a', 'b']
+  },
+  circleLineTangent: {
+    label: '圆与线相切',
+    hint: '圆 a 与直线 / 线段 / 射线 AB 相切',
+    slotLabels: ['圆', '线'],
+    slotHints: ['a', 'AB'],
+    defaults: ['a', 'AB']
   },
   circleIntersect: {
     label: '两圆相交',
@@ -190,6 +202,7 @@ export const PROBLEM_META: Readonly<Record<ProblemKind, ProblemMeta>> = {
 
 export const PROBLEM_KIND_ORDER: readonly ProblemKind[] = [
   'circleTangent',
+  'circleLineTangent',
   'circleIntersect',
   'circleSeparate',
   'equalLength',
@@ -270,6 +283,18 @@ export function parseConditions(input: readonly ProblemCondition[]): ParseOutcom
         if (a === null || b === null) return fail(`${where}的圆名要用小写字母，例如 a、b。`);
         if (a === b) return fail(`${where}需要两个不同的圆。`);
         out.push({ ...one, slots: [a, b] });
+        break;
+      }
+      case 'circleLineTangent': {
+        const circle = parseCircle(slots[0]!, where);
+        if (circle === null) return fail(`${where}的圆名要用小写字母，例如 a。`);
+        const line = parseSegment(slots[1]!, `${where}的线`);
+        if (!line.ok) return fail(line.message);
+        const lineKind = one.lineKind ?? 'line';
+        if (lineKind !== 'line' && lineKind !== 'segment' && lineKind !== 'ray') {
+          return fail(`${where}的线类型只能是直线 / 线段 / 射线。`);
+        }
+        out.push({ ...one, slots: [circle, `${line.points[0]}${line.points[1]}`], lineKind });
         break;
       }
       case 'equalLength':
@@ -372,6 +397,8 @@ interface Entities {
   readonly circles: Set<string>;
   /** 条件里出现过的线段：排序后的两个端点 -> 原始端点 */
   readonly segments: Map<string, [string, string]>;
+  /** 条件里点名、需要画出来的直线 / 线段 / 射线（键含类型） */
+  readonly lines: Map<string, { readonly a: string; readonly b: string; readonly kind: LineKind }>;
 }
 
 const segmentKey = (a: string, b: string): string => (a < b ? `${a}${b}` : `${b}${a}`);
@@ -380,6 +407,7 @@ function collectEntities(conditions: readonly ProblemCondition[]): Entities {
   const points = new Set<string>();
   const circles = new Set<string>();
   const segments = new Map<string, [string, string]>();
+  const lines = new Map<string, { readonly a: string; readonly b: string; readonly kind: LineKind }>();
   const needSegment = (a: string, b: string): void => {
     points.add(a);
     points.add(b);
@@ -393,6 +421,16 @@ function collectEntities(conditions: readonly ProblemCondition[]): Entities {
         circles.add(c.slots[0]!);
         circles.add(c.slots[1]!);
         break;
+      case 'circleLineTangent': {
+        circles.add(c.slots[0]!);
+        const name = c.slots[1]!;
+        const a = name[0]!;
+        const b = name[1]!;
+        points.add(a);
+        points.add(b);
+        lines.set(`${c.lineKind ?? 'line'}:${segmentKey(a, b)}`, { a, b, kind: c.lineKind ?? 'line' });
+        break;
+      }
       case 'equalLength':
       case 'parallel':
       case 'perpendicular': {
@@ -448,7 +486,7 @@ function collectEntities(conditions: readonly ProblemCondition[]): Entities {
         break;
     }
   }
-  return { points, circles, segments };
+  return { points, circles, segments, lines };
 }
 
 /**
@@ -733,6 +771,7 @@ function styleCircle(page: Page, id: number, label: string): void {
 function build(page: Page, conds: readonly ProblemCondition[], entities: Entities, defs: ReadonlyMap<string, Definition>, defsEnabled: boolean): Build {
   const points = new Map<string, number>();
   const segments = new Map<string, number>();
+  const visibleLines = new Map<string, number>();
   const circles = new Map<string, number>();
   const hiddenLines = new Map<string, number>();
   const hiddenRays = new Map<string, number>();
@@ -883,6 +922,29 @@ function build(page: Page, conds: readonly ProblemCondition[], entities: Entitie
     note(id);
     hiddenLines.set(key, id);
     hidden(page, id);
+    return id;
+  };
+
+  /** 条件里点名的线：直线 / 线段 / 射线都要画出来，线段复用 ensureSegment 的缓存 */
+  const ensureVisiblePath = (a: string, b: string, kind: LineKind): number | null => {
+    const key = `${kind}:${segmentKey(a, b)}`;
+    const made = visibleLines.get(key);
+    if (made !== undefined) return made;
+    if (kind === 'segment') {
+      const id = ensureSegment(a, b, true);
+      if (id !== null) visibleLines.set(key, id);
+      return id;
+    }
+    const ia = ensurePoint(a);
+    const ib = ensurePoint(b);
+    if (ia === null || ib === null) return null;
+    const type = kind === 'line' ? ObjType.LINE : ObjType.RAY;
+    const id = addObj(page, { type, value: {} } as Params, [ia, ib]);
+    if (id === null) return null;
+    note(id);
+    visibleLines.set(key, id);
+    styleLine(page, id);
+    page.setVisible([id], true);
     return id;
   };
 
@@ -1068,6 +1130,8 @@ function build(page: Page, conds: readonly ProblemCondition[], entities: Entitie
   for (const name of [...entities.points].sort()) ensurePoint(name);
   // 3) 条件里点名的线段一律可见
   for (const [, [a, b]] of entities.segments) ensureSegment(a, b, true);
+  // 3b) 相切条件点名的直线 / 线段 / 射线也画出来
+  for (const [, spec] of entities.lines) ensureVisiblePath(spec.a, spec.b, spec.kind);
 
   /* ---------------- 条件残差 ---------------- */
 
@@ -1095,6 +1159,27 @@ function build(page: Page, conds: readonly ProblemCondition[], entities: Entitie
         const d = dist(c1.center, c2.center);
         const target = c.tangent === 'internal' ? Math.abs(c1.r - c2.r) : c1.r + c2.r;
         return [(d - target) / 4];
+      }
+      case 'circleLineTangent': {
+        const circle = circleOf(c.slots[0]!);
+        const name = c.slots[1]!;
+        const a = pointOf(name[0]!);
+        const b = pointOf(name[1]!);
+        if (circle === null || a === null || b === null) return [big, big];
+        const d = fromTo(a, b);
+        const n = len(d);
+        if (n === 0) return [big, big];
+        const rel = sub(circle.center, a);
+        // 圆心到无限直线的距离 = 半径；切点 = A + t·AB
+        const distance = Math.abs(cross(d, rel)) / n;
+        const t = dot(rel, d) / (n * n);
+        const out = [(distance - circle.r) / 4];
+        const kind = c.lineKind ?? 'line';
+        // 线段要求切点落在 [0,1]，射线要求落在 [0,∞)；留一点余量避免切在端点上
+        const slack =
+          kind === 'segment' ? Math.max(0, 0.02 - t, t - 0.98) : kind === 'ray' ? Math.max(0, 0.05 - t) : 0;
+        if (slack > 0) out.push((slack * n) / 4);
+        return out;
       }
       case 'circleIntersect': {
         const c1 = circleOf(c.slots[0]!);
@@ -1545,7 +1630,8 @@ export function generateProblem(page: Page, raw: readonly ProblemCondition[]): G
         const built = build(page, conds, {
           points: new Set(entities.points),
           circles: new Set(entities.circles),
-          segments: new Map(entities.segments)
+          segments: new Map(entities.segments),
+          lines: new Map(entities.lines)
         }, plan.defs, plan.enabled);
         for (let round = 0; round < 2; round++) {
           if (Date.now() > deadline) break;

@@ -101,6 +101,7 @@ async function main() {
     await checkTextMathDialog(cdp, sessionId);
     await checkTutorial(cdp, sessionId);
     await checkWelcomeDraft(cdp, sessionId);
+    await checkProblemTangent(cdp, sessionId);
 
     // 页面报错必须浮出来：白屏也能截出一张全黑的图，只比对像素是查不出「模块根本没跑起来」的
     const consoleErrors = await evaluate(cdp, sessionId, 'window.__errors ?? []').catch(() => []);
@@ -1407,6 +1408,84 @@ async function checkWelcomeDraft(cdp, sessionId) {
     json(cleared)
   );
   await shoot(cdp, sessionId, 'welcome-2-cleared');
+}
+
+/**
+ * 作图题目新增「圆与线相切」：从欢迎页走真实的表单入口，选线段后生成，
+ * 再读回页面上的圆与 A、B，确认距离与切点范围都对。
+ */
+async function checkProblemTangent(cdp, sessionId) {
+  await clickSel(cdp, sessionId, '#welcome [data-welcome="problem"]');
+  await waitFor(cdp, sessionId, 'document.getElementById("problem").hidden === false');
+
+  const switched = await evaluate(
+    cdp,
+    sessionId,
+    `(() => {
+      const kind = document.querySelector('#problem-list .pc-kind');
+      kind.value = 'circleLineTangent';
+      kind.dispatchEvent(new Event('change', { bubbles: true }));
+      const mode = document.querySelector('#problem-list .pc-mode');
+      return {
+        options: [...mode.options].map((o) => o.textContent),
+        value: mode.value,
+        slots: [...document.querySelectorAll('#problem-list .pc-slot input')].map((i) => i.value)
+      };
+    })()`
+  );
+  check(
+    '作图题目可选「圆与线相切」，线类型含直线 / 线段 / 射线',
+    switched.value === 'line' &&
+      switched.options.join('|') === '直线|线段|射线' &&
+      switched.slots.join('|') === 'a|AB',
+    json(switched)
+  );
+
+  await evaluate(
+    cdp,
+    sessionId,
+    `(() => {
+      const mode = document.querySelector('#problem-list .pc-mode');
+      mode.value = 'segment';
+      mode.dispatchEvent(new Event('change', { bubbles: true }));
+      document.querySelector('[data-problem="generate"]').click();
+    })()`
+  );
+  await waitFor(cdp, sessionId, 'document.getElementById("problem").hidden === true && __app.app.report().objects.length > 0');
+
+  const geom = await evaluate(
+    cdp,
+    sessionId,
+    `(() => {
+      const items = [...__app.app.page.items()];
+      const circle = items.find((i) => i.style.visible && i.label === 'a' && i.geometry?.kind === 'circle');
+      const A = items.find((i) => i.style.visible && i.label === 'A' && i.geometry?.kind === 'point');
+      const B = items.find((i) => i.style.visible && i.label === 'B' && i.geometry?.kind === 'point');
+      if (!circle || !A || !B) return { missing: true };
+      const a = A.geometry.p;
+      const b = B.geometry.p;
+      const d = { x: b.x - a.x, y: b.y - a.y };
+      const n = Math.hypot(d.x, d.y);
+      const rel = { x: circle.geometry.center.x - a.x, y: circle.geometry.center.y - a.y };
+      return {
+        distance: Math.abs(d.x * rel.y - d.y * rel.x) / n,
+        r: circle.geometry.r,
+        t: (rel.x * d.x + rel.y * d.y) / (n * n),
+        segment: items.some((i) => i.style.visible && i.geometry?.kind === 'segment'),
+        error: document.getElementById('problem-error').textContent
+      };
+    })()`
+  );
+  check(
+    '「圆与线段相切」生成后，圆心到 AB 的距离等于半径且切点落在线段内',
+    geom.missing !== true &&
+      Math.abs(geom.distance - geom.r) < 0.02 &&
+      geom.t >= 0 &&
+      geom.t <= 1 &&
+      geom.segment === true,
+    json(geom)
+  );
+  await shoot(cdp, sessionId, 'problem-tangent');
 }
 
 /* ------------------------------------------------------- 验收：演示模式（4.1 / 2.12） */
