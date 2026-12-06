@@ -10,10 +10,12 @@
  * 只有提交时形态会变的工具（点工具的两形态）需要特殊处理，而那在状态机的 `freePoint` 通路里。
  *
  * 类型覆盖范围：`evaluate.ts` 里有求值器的类型。TEXT / LABEL / IMAGE / ACTION_BUTTON /
- * CUSTOM_TOOL_INSTANCE / COORD_SYSTEM / GRID 在内核里没有求值器（`io/gsb` 按第 8 节把它们
- * 原样保留），给它们做画布工具只会造出一个永久 invalid 的对象，因此**不做**，
- * 等各自的求值器落地；CALCULATION / PARAMETER / ITERATION 的签名要对话框与表达式编辑器，
- * 属 M4-G 的面板工作，同样不在这里。缺口记录在 ARCHITECTURE.md 第 11 节。
+ * CUSTOM_TOOL_INSTANCE / GRID 在内核里没有求值器（`io/gsb` 按第 8 节把它们原样保留），
+ * 给它们做画布工具只会造出一个永久 invalid 的对象，因此**不做**，等各自的求值器落地；
+ * CALCULATION / PARAMETER / ITERATION 的签名要对话框与表达式编辑器，
+ * 属 M4-G 的面板工作。坐标系（COORD_SYSTEM）已有求值器，对应零签名的「坐标系」工具；
+ * 函数图像（FUNCTION）要输入表达式与区间，走「显示 › 坐标系与函数 › 函数图像…」对话框。
+ * GRID 与其余缺口记录在 ARCHITECTURE.md 第 11 节。
  */
 
 import type { Geometry } from '../core/geometry/geometry';
@@ -177,7 +179,25 @@ const SELECT: Tool = {
 };
 
 /**
- * 点工具的两形态（2.1「对象上的点」）：指针落在合法路径宿主上 → `POINT_ON_PATH`，
+ * 抓手工具（4.6 的常驻入口）：左键拖动画布。
+ * 与中键 / Space 临时抓手走同一条平移通路（状态机的 `pan` 相位），
+ * 区别只在于「按下就一直是抓手」，不需要任何修饰键。
+ */
+const HAND: Tool = {
+  id: 'hand',
+  defaultShortcut: 'H',
+  label: '抓手',
+  behavior: 'pan',
+  target: null,
+  signature: [],
+  cursorIdle: 'grab',
+  cursorTarget: 'grab',
+  arity: null,
+  paramsFactory: () => null,
+  onFull: 'restart'
+};
+
+/** 点工具的两形态（2.1「对象上的点」）：指针落在合法路径宿主上 → `POINT_ON_PATH`，
  * 落在空处 → `FREE_POINT`。宿主槽是签名里的唯一一条，且只用于判定「能不能当宿主」，
  * 提交时机由 `behavior:'freePoint'` 的通路决定（一次点击即一个点），所以 `arity` 为 null。
  */
@@ -1059,6 +1079,47 @@ const TRANSFORM_TOOLS: readonly Tool[] = (() => {
 
 /* ------------------------------------------------------------------ 汇总 */
 
+/* ------------------------------------------------- 坐标系（2.11） */
+
+/**
+ * 点击插入的坐标系默认值：单位 1（数学单位 = 世界单位）、不旋转、无限延伸、显示网格。
+ * 范围给 -10..10 只是有限模式的初值；用户可以在「显示 › 坐标系…」里改成自己需要的窗口。
+ */
+export const COORD_DEFAULTS = {
+  unit: 1,
+  rotation: 0,
+  bounded: false,
+  xMin: -10,
+  xMax: 10,
+  yMin: -10,
+  yMax: 10,
+  showGrid: true,
+  gridStep: 1
+} as const;
+
+/**
+ * 插入坐标系：与「新建参数」同一条零签名 freePoint 通路——点哪儿就把原点放哪儿。
+ * 一个坐标系是文档里的普通对象，于是「多组坐标系」不需要任何额外机制，
+ * 删掉一组也不会影响另一组。
+ */
+export const COORD: Tool = {
+  id: 'coord',
+  defaultShortcut: '',
+  label: '坐标系',
+  behavior: 'freePoint',
+  target: ObjType.COORD_SYSTEM,
+  signature: [],
+  cursorIdle: 'crosshair',
+  cursorTarget: 'crosshair',
+  arity: null,
+  paramsFactory: (input: ToolInput) =>
+    input.hover === null
+      ? null
+      : { type: ObjType.COORD_SYSTEM, value: { origin: input.hover, ...COORD_DEFAULTS } },
+  afterStatus: '已插入坐标系：在「显示 › 坐标系…」里调整范围与是否有限延伸',
+  onFull: 'restart'
+};
+
 /* --------------------------------------------------------------- 参数（2.5） */
 
 /**
@@ -1095,11 +1156,13 @@ export const PARAMETER: Tool = {
       value: { ...PARAMETER_DEFAULTS, decimals: clampDecimals(input.docs.decimals), anchor }
     };
   },
+  afterStatus: '已新建参数：在右侧面板改它的值与区间',
   onFull: 'restart'
 };
 
 export const TOOLS: readonly Tool[] = [
   SELECT,
+  HAND,
   POINT,
   ...LINEISH_TOOLS,
   MIDPOINT,
@@ -1121,6 +1184,7 @@ export const TOOLS: readonly Tool[] = [
   ...MEASURE_EXTRA_TOOLS,
   ...ANGLE_MEASURES,
   PARAMETER,
+  COORD,
   ...TRANSFORM_TOOLS
 ];
 

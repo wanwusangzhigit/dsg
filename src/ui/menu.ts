@@ -63,7 +63,9 @@ export const TYPE_RANGES: readonly { readonly lo: number; readonly hi: number; r
   { lo: 0x0051, hi: 0x0054, menu: 'construct' },
   { lo: 0x0060, hi: 0x006f, menu: 'construct' },
   { lo: 0x0070, hi: 0x0081, menu: 'measure' },
-  { lo: 0x00b0, hi: 0x00c0, menu: 'transform' }
+  { lo: 0x00b0, hi: 0x00c0, menu: 'transform' },
+  // 坐标系对象（0x00f0）是画布工具；函数图像（0x00f2）从「显示 › 坐标系与函数」插入
+  { lo: 0x00f0, hi: 0x00f2, menu: 'tools' }
 ];
 
 /** 一个工具构造出的对象该进哪个菜单；`target === null`（选择工具）归「工具」 */
@@ -265,6 +267,14 @@ const DISPLAY_ITEMS: readonly MenuItem[] = [
   },
   // 网格图案：四个互斥项收进子菜单，避免把「页面显示」撑长
   { id: 'display:gridPattern', label: '网格图案', children: GRID_PATTERN_CHILDREN },
+  {
+    id: 'display:graph',
+    label: '坐标系与函数',
+    children: [
+      { id: 'display:coordinateSystem', label: '坐标系…', action: { kind: 'dialog', which: 'coordinateSystem' } },
+      { id: 'display:functionGraph', label: '函数图像…', action: { kind: 'dialog', which: 'functionGraph' } }
+    ]
+  },
   {
     id: 'display:snapGroup',
     label: '吸附',

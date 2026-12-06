@@ -14,6 +14,7 @@
 
 import { GRID_MODE, type StyleRecord } from '../io/gsb/model';
 import type { NumField } from '../core/objects/params';
+import type { Vec2 } from '../core/geometry/vec2';
 import { PAGE_FLAG } from '../document/map';
 
 /** 三块可停靠区域（4.5 参考布局的「左侧工具条 + 右侧双面板」） */
@@ -119,7 +120,11 @@ export type DialogName =
   | 'iterTable'
   /** 2.15 的动画配置台：逐格的区间 / 时长 / 循环 / 缓动，加上全局那三个控制（M5-D） */
   | 'animate'
-  | 'renamePage';
+  | 'renamePage'
+  /** 坐标系对象（多个坐标系）的插入与范围编辑 */
+  | 'coordinateSystem'
+  /** 函数图像 y=f(x) 的插入与编辑 */
+  | 'functionGraph';
 
 /**
  * 动画播放器（2.15，M5-D）。分两族：
@@ -168,9 +173,27 @@ export interface ObjectAction {
   readonly style?: Partial<StyleRecord>;
 }
 
+/** 坐标系的用户可编辑字段（插入与更新共用；`origin` 只在插入时用） */
+export interface CoordFields {
+  readonly unit: number;
+  readonly rotation: number;
+  readonly bounded: boolean;
+  readonly xMin: number;
+  readonly xMax: number;
+  readonly yMin: number;
+  readonly yMax: number;
+  readonly showGrid: boolean;
+  readonly gridStep: number;
+}
+
 export type UiAction =
   /** 切换当前工具（`toolId` 是 `ALL_TOOLS` 的 `id`，外壳查表，不在这里重述签名） */
   | { readonly kind: 'tool'; readonly toolId: string }
+  /** 坐标系与函数图像（2.11）：插入 / 更新。两者都是普通文档对象，走撤销栈 */
+  | { readonly kind: 'graph'; readonly op: 'addCoord'; readonly origin?: Vec2; readonly coord: CoordFields }
+  | { readonly kind: 'graph'; readonly op: 'updateCoord'; readonly id: number; readonly coord: CoordFields }
+  | { readonly kind: 'graph'; readonly op: 'addFunction'; readonly coordId?: number; readonly source: string; readonly xMin: number; readonly xMax: number }
+  | { readonly kind: 'graph'; readonly op: 'updateFunction'; readonly id: number; readonly source: string; readonly xMin: number; readonly xMax: number }
   /** PAGE.flags 的三个显示位（网格、坐标轴、整页锁定） */
   | { readonly kind: 'flag'; readonly flag: PageFlagName; readonly on: boolean | 'toggle' }
   /** 面板显隐 / 折叠；`panel: 'all'` + `op: 'resetLayout'` 见 `prefs.ts` 的 `LAYOUT_RESET` */
@@ -227,6 +250,9 @@ export function actionKey(action: UiAction): string {
       return `tutorial:${action.op}`;
     case 'dialog':
       return `dialog:${action.which}`;
+    case 'graph':
+      // 插入与更新是同一个「坐标系/函数图像」入口下的两个方向，台账按 op 区分
+      return `graph:${action.op}`;
   }
 }
 

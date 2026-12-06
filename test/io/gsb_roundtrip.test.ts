@@ -4,6 +4,7 @@ import {
   ObjType,
   Scene,
   compile,
+  compileFunctionSource,
   parse,
   type ExprToken,
   type Params
@@ -264,6 +265,57 @@ const FIXTURES: readonly Fixture[] = [
     type: ObjType.INK,
     make: (k) =>
       void k.add({ type: ObjType.INK, value: { points: [{ x: 0, y: 0 }, { x: 1.5, y: -2 }], color: 0x11223344, width: 0.25 } }, [])
+  },
+  {
+    type: ObjType.COORD_SYSTEM,
+    make: (k) =>
+      void k.add(
+        {
+          type: ObjType.COORD_SYSTEM,
+          value: {
+            origin: { x: 1, y: -2 },
+            unit: 0.5,
+            rotation: Math.PI / 6,
+            bounded: true,
+            xMin: -2,
+            xMax: 3,
+            yMin: -1,
+            yMax: 4,
+            showGrid: true,
+            gridStep: 0.5
+          }
+        },
+        []
+      )
+  },
+  {
+    type: ObjType.FUNCTION,
+    make: (k) => {
+      const host = k.add(
+        {
+          type: ObjType.COORD_SYSTEM,
+          value: {
+            origin: { x: 2, y: 1 },
+            unit: 2,
+            rotation: 0,
+            bounded: true,
+            xMin: -3,
+            xMax: 3,
+            yMin: -2,
+            yMax: 2,
+            showGrid: false,
+            gridStep: 1
+          }
+        },
+        []
+      );
+      const built = compileFunctionSource('sin(x) + x/2');
+      if (!built.ok) throw new Error('函数夹具的表达式编译失败');
+      k.add(
+        { type: ObjType.FUNCTION, value: { source: 'sin(x) + x/2', expr: built.value, xMin: -3, xMax: 3, sampleCount: 64 } },
+        [host]
+      );
+    }
   }
 ];
 

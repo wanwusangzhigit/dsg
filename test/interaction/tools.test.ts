@@ -128,8 +128,8 @@ describe('工具表的结构：字段之间的蕴含关系', () => {
     expect(() => toolOrThrow('no-such-tool')).toThrow();
   });
 
-  it('只有选择工具的 target 是 null：其余工具必须给出 3.5 的构造类型', () => {
-    expect(new Set(ALL_TOOLS.filter((t) => t.target === null).map((t) => t.id))).toEqual(new Set(['select']));
+  it('只有选择与抓手工具的 target 是 null：其余工具必须给出 3.5 的构造类型', () => {
+    expect(new Set(ALL_TOOLS.filter((t) => t.target === null).map((t) => t.id))).toEqual(new Set(['select', 'hand']));
     for (const t of ALL_TOOLS.filter((x) => x.target !== null)) {
       expect(Number.isInteger(t.target) && (t.target as number) > 0, t.id).toBe(true);
     }
@@ -177,8 +177,8 @@ describe('新建参数：零签名的 freePoint 工具（2.5）', () => {
     expect(parameter.target).toBe(ObjType.PARAMETER);
   });
 
-  it('全表只有它一条零签名：别的工具都要凑齐槽位才构造', () => {
-    expect(ALL_TOOLS.filter((x) => x.signature.length === 0).map((x) => x.id)).toEqual(['select', 'parameter']);
+  it('零签名工具就是「选择 / 抓手 / 新建参数 / 坐标系」这四条：其余工具都要凑齐槽位才构造', () => {
+    expect(ALL_TOOLS.filter((x) => x.signature.length === 0).map((x) => x.id).sort()).toEqual(['coord', 'hand', 'parameter', 'select']);
   });
 
   it('落点就是锚点；没有落点就没有构造（Enter 提交这条对它不成立）', () => {

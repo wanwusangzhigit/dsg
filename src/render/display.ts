@@ -17,6 +17,7 @@ import { add, fromAngle, len, mul, sub } from '../core/geometry/vec2';
 import type {
   ArcGeom,
   CircleGeom,
+  CoordGeom,
   Geometry,
   LineishGeom,
   MeasureGeom,
@@ -75,7 +76,7 @@ import { underlineWidthPx } from './text';
 import { renderMath } from './latex';
 import type { ScreenRect } from './hit';
 import type { Viewport, WorldBox } from './viewport';
-import { boxContainsPoint, pxToWorld, visibleWorldBox, worldLenToPx, worldToScreen } from './viewport';
+import { boxContainsPoint, pxToWorld, screenToWorld, visibleWorldBox, worldLenToPx, worldToScreen } from './viewport';
 
 /* ------------------------------------------------------------------ 词汇表 */
 
@@ -265,7 +266,9 @@ export function buildDisplayList(input: DisplayInput): DrawOp[] {
   const cull = expandBox(box, pxToWorld(input.vp, CULL_MARGIN_PX));
   const visible = sortItems(input.items).filter((it) => it.style.visible && it.geometry !== null);
   for (const item of visible) {
-    if (!overlapsBox(item.geometry as Geometry, cull)) continue;
+    const geom = item.geometry as Geometry;
+    // 无限延伸的坐标系轴铺满整个视口，不能按它 payload 里那组「有限模式初值」裁剪
+    if (!(geom.kind === 'coord' && !geom.bounded) && !overlapsBox(geom, cull)) continue;
     emitItem(out, ctx, item);
   }
 
@@ -447,6 +450,10 @@ function emitShape(out: Bucket, ctx: EmitCtx, item: DrawItem, g: Geometry, style
     case 'locus': {
       const path = outlinePath(vp, g, style);
       if (path.length > 0) out.add({ op: 'stroke', layer: 'locus', path, style: strokeOf(style, alpha) });
+      return;
+    }
+    case 'coord': {
+      emitCoord(out, ctx, g);
       return;
     }
     default:
@@ -701,6 +708,8 @@ function labelAnchor(vp: Viewport, g: Geometry): Vec2 | null {
       if (first === undefined || first.length === 0) return null;
       return screenOf(vp, first[Math.floor(first.length / 2)]!);
     }
+    case 'coord':
+      return screenOf(vp, g.origin);
     default:
       return null;
   }
@@ -1018,6 +1027,137 @@ function offsetAlong(p: Vec2, angle: number, px: number): Vec2 {
   return { x: p.x + px * Math.cos(angle), y: p.y + px * Math.sin(angle) };
 }
 
+/* -------------------------------------------------------- 坐标系对象（2.11） */
+
+/**
+ * 坐标系对象的绘制：一个可独立插入、可设范围的坐标平面。
+ * 与页面级 `emitAxes` 的画法同源（同一组 `UI.axis` 与刻度常量），区别只在
+ * 「原点、单位、旋转、范围」来自对象自己的 payload，且可以有多份同时存在。
+ *
+ * 有限范围（`bounded`）时轴与网格只画在 [xMin,xMax]×[yMin,yMax] 内，末端带箭头；
+ * 无限范围时按视口反算数学区间，让轴铺满整个可见区域。
+ */
+function emitCoord(out: Bucket, ctx: EmitCtx, g: CoordGeom): void {
+  if (!Number.isFinite(g.unit) || g.unit <= 0) return;
+  const unit = g.unit;
+  const cos = Math.cos(g.rotation);
+  const sin = Math.sin(g.rotation);
+  const dirX: Vec2 = { x: cos, y: sin };
+  const dirY: Vec2 = { x: -sin, y: cos };
+  const toWorld = (x: number, y: number): Vec2 => ({
+    x: g.origin.x + unit * (x * dirX.x + y * dirY.x),
+    y: g.origin.y + unit * (x * dirX.y + y * dirY.y)
+  });
+  const screen = (x: number, y: number): Vec2 => screenOf(ctx.vp, toWorld(x, y));
+
+  const axis: StrokeStyle = { colorCss: UI.axis, widthPx: AXIS_LINE_PX, dash: null, alpha: 1 };
+  const gridStyle: StrokeStyle = { colorCss: UI.gridLine, widthPx: GRID_LINE_PX, dash: null, alpha: 1 };
+  const labelStyle: DisplayStyle = { ...EMPTY_STYLE, fontSizePx: GRID_LABEL_FONT_PX };
+
+  // 视口四角反算到数学坐标：无界时用它当绘制范围，有界时直接用 payload 的矩形
+  const corners = [
+    screenToWorld(ctx.vp, { x: 0, y: 0 }),
+    screenToWorld(ctx.vp, { x: ctx.vp.size.width, y: 0 }),
+    screenToWorld(ctx.vp, { x: 0, y: ctx.vp.size.height }),
+    screenToWorld(ctx.vp, { x: ctx.vp.size.width, y: ctx.vp.size.height })
+  ].map((p) => {
+    const vx = p.x - g.origin.x;
+    const vy = p.y - g.origin.y;
+    return { x: (vx * cos + vy * sin) / unit, y: (-vx * sin + vy * cos) / unit };
+  });
+  const viewXLo = Math.min(...corners.map((c) => c.x));
+  const viewXHi = Math.max(...corners.map((c) => c.x));
+  const viewYLo = Math.min(...corners.map((c) => c.y));
+  const viewYHi = Math.max(...corners.map((c) => c.y));
+
+  const xLo = g.bounded ? g.xMin : viewXLo;
+  const xHi = g.bounded ? g.xMax : viewXHi;
+  const yLo = g.bounded ? g.yMin : viewYLo;
+  const yHi = g.bounded ? g.yMax : viewYHi;
+
+  const step = g.gridStep;
+  const stepPx = step * unit * ctx.vp.scale;
+  const canGrid = g.showGrid && Number.isFinite(step) && step > 0 && stepPx >= GRID_MIN_STEP_PX;
+
+  // 网格：先画，压在轴下面（与页面级网格同一条层次）
+  if (canGrid) {
+    const path: PathSeg[] = [];
+    const kx0 = Math.ceil(xLo / step);
+    const kx1 = Math.floor(xHi / step);
+    const ky0 = Math.ceil(yLo / step);
+    const ky1 = Math.floor(yHi / step);
+    if (kx1 - kx0 <= GRID_MAX_LINES && ky1 - ky0 <= GRID_MAX_LINES) {
+      for (let k = kx0; k <= kx1; k++) {
+        if (k === 0) continue;
+        appendSegment(path, screen(k * step, yLo), screen(k * step, yHi));
+      }
+      for (let k = ky0; k <= ky1; k++) {
+        if (k === 0) continue;
+        appendSegment(path, screen(xLo, k * step), screen(xHi, k * step));
+      }
+    }
+    if (path.length > 0) out.add({ op: 'stroke', layer: 'grid', path, style: gridStyle });
+  }
+
+  const drawAxis = (from: Vec2, to: Vec2, arrowAtTo: boolean, arrowAtFrom: boolean): void => {
+    out.add({ op: 'stroke', layer: 'axes', path: [move(from.x, from.y), line(to.x, to.y)], style: axis });
+    if (arrowAtTo) {
+      out.add({ op: 'fill', layer: 'axes', path: arrowHeadPath(Math.atan2(to.y - from.y, to.x - from.x), to, ARROW_HEAD_LEN_PX), colorCss: UI.axis, alpha: 1 });
+    }
+    if (arrowAtFrom) {
+      out.add({ op: 'fill', layer: 'axes', path: arrowHeadPath(Math.atan2(from.y - to.y, from.x - to.x), from, ARROW_HEAD_LEN_PX), colorCss: UI.axis, alpha: 1 });
+    }
+  };
+
+  // x 轴只在 y = 0 落在范围内时画；y 轴同理，避免在有限坐标系外凭空多一条轴
+  const showX = yLo <= 0 && 0 <= yHi;
+  const showY = xLo <= 0 && 0 <= xHi;
+  if (showX) drawAxis(screen(xLo, 0), screen(xHi, 0), xHi > 0, xHi <= 0);
+  if (showY) drawAxis(screen(0, yLo), screen(0, yHi), yHi > 0, yHi <= 0);
+
+  // 刻度与数字：步长太密就不画（与页面级轴同一条显示口径）
+  if (stepPx < GRID_MIN_STEP_PX) return;
+  const showNumbers = stepPx >= AXIS_NUMBER_MIN_STEP_PX;
+  const tickWorld = pxToWorld(ctx.vp, AXIS_TICK_PX);
+  const labelWorld = pxToWorld(ctx.vp, AXIS_TICK_PX + AXIS_LABEL_GAP_PX);
+  const ticks: PathSeg[] = [];
+  const label = (p: Vec2, text: string): void => {
+    if (!showNumbers) return;
+    pushText(out, 'axes', ctx, screenOf(ctx.vp, p), labelStyle, ctx.docs.defaultFont, text, {
+      alpha: 1,
+      colorCss: UI.axisLabel,
+      align: 'center'
+    });
+  };
+  if (showX) {
+    const k0 = Math.max(Math.ceil(xLo / step), -GRID_MAX_LINES);
+    const k1 = Math.min(Math.floor(xHi / step), GRID_MAX_LINES);
+    for (let k = k0; k <= k1; k++) {
+      if (k === 0) continue;
+      const x = k * step;
+      const a = toWorld(x, 0);
+      const s = screenOf(ctx.vp, a);
+      const t = screenOf(ctx.vp, { x: a.x - dirY.x * tickWorld, y: a.y - dirY.y * tickWorld });
+      ticks.push(move(s.x, s.y), line(t.x, t.y));
+      label({ x: a.x - dirY.x * labelWorld, y: a.y - dirY.y * labelWorld }, formatTick(x));
+    }
+  }
+  if (showY) {
+    const k0 = Math.max(Math.ceil(yLo / step), -GRID_MAX_LINES);
+    const k1 = Math.min(Math.floor(yHi / step), GRID_MAX_LINES);
+    for (let k = k0; k <= k1; k++) {
+      if (k === 0) continue;
+      const y = k * step;
+      const a = toWorld(0, y);
+      const s = screenOf(ctx.vp, a);
+      const t = screenOf(ctx.vp, { x: a.x - dirX.x * tickWorld, y: a.y - dirX.y * tickWorld });
+      ticks.push(move(s.x, s.y), line(t.x, t.y));
+      label({ x: a.x - dirX.x * labelWorld, y: a.y - dirX.y * labelWorld }, formatTick(y));
+    }
+  }
+  if (ticks.length > 0) out.add({ op: 'stroke', layer: 'axes', path: ticks, style: axis });
+}
+
 /* ------------------------------------------------------------------ 路径构造 */
 
 const move = (x: number, y: number): PathSeg => ({ kind: 'move', x, y });
@@ -1242,6 +1382,21 @@ export function boundsOf(g: Geometry): WorldBox | null {
     case 'locus':
       for (const curve of g.curves) for (const p of curve) grow(p);
       break;
+    case 'coord': {
+      // 有界时四角是轴与网格能到的最远处；无界时只取原点附近的特征尺度
+      const cos = Math.cos(g.rotation);
+      const sin = Math.sin(g.rotation);
+      const at = (x: number, y: number): Vec2 => ({
+        x: g.origin.x + g.unit * (x * cos - y * sin),
+        y: g.origin.y + g.unit * (x * sin + y * cos)
+      });
+      grow(g.origin);
+      grow(at(g.xMin, g.yMin));
+      grow(at(g.xMax, g.yMax));
+      grow(at(g.xMin, g.yMax));
+      grow(at(g.xMax, g.yMin));
+      break;
+    }
     case 'iteration': {
       // 层里可能是任何形状，逐个取其包围盒的四角；点直接取坐标，省一次递归
       for (const level of g.levels) {

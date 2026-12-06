@@ -170,6 +170,31 @@ function hitOne(vp: Viewport, t: HitTarget, p: Pointer, tolWorld: number): Hit |
       }
       return best === null ? null : curveHit(t, g, scale, tolWorld, best.p, best.d);
     }
+    case 'coord': {
+      // 坐标系的命中区域就是它画出来的两条轴：光轴上算「线」，网格不算命中目标
+      if (!Number.isFinite(g.unit) || g.unit <= 0) return null;
+      const cos = Math.cos(g.rotation);
+      const sin = Math.sin(g.rotation);
+      const at = (x: number, y: number): Vec2 => ({
+        x: g.origin.x + g.unit * (x * cos - y * sin),
+        y: g.origin.y + g.unit * (x * sin + y * cos)
+      });
+      const axes: LineishGeom[] = [];
+      if (g.bounded) {
+        if (g.yMin <= 0 && 0 <= g.yMax) axes.push({ kind: 'segment', a: at(g.xMin, 0), b: at(g.xMax, 0) });
+        if (g.xMin <= 0 && 0 <= g.xMax) axes.push({ kind: 'segment', a: at(0, g.yMin), b: at(0, g.yMax) });
+      } else {
+        axes.push({ kind: 'line', a: at(0, 0), b: at(1, 0) });
+        axes.push({ kind: 'line', a: at(0, 0), b: at(0, 1) });
+      }
+      let best: { p: Vec2; d: number } | null = null;
+      for (const axis of axes) {
+        const near = nearestOnLineish(axis, p.world);
+        const d = dist(p.world, near);
+        if (best === null || d < best.d) best = { p: near, d };
+      }
+      return best === null ? null : curveHit(t, g, scale, tolWorld, best.p, best.d);
+    }
     case 'iteration': {
       /** 展开层级不是可选中的对象（第 9 节 #35），所以命中的 id 恒为迭代对象自己 */
       let best: Hit | null = null;

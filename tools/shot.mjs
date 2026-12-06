@@ -238,8 +238,8 @@ async function checkUi(cdp, sessionId) {
 
   const zones = await layout(cdp, sessionId);
   check(
-    '区带：9 个菜单 / 7 个工具图标 / 1 个工具文件夹 / 1 个页面标签 / 1 条状态栏 / 右侧颜色与属性栏有行',
-    zones.menus === 9 && zones.tools === 7 && zones.folder === 1 && zones.tabs === 1 && zones.strip === 1 && zones.propsRows > 0,
+    '区带：9 个菜单 / 9 个工具图标 / 1 个工具文件夹 / 1 个页面标签 / 1 条状态栏 / 右侧颜色与属性栏有行',
+    zones.menus === 9 && zones.tools === 9 && zones.folder === 1 && zones.tabs === 1 && zones.strip === 1 && zones.propsRows > 0,
     json(zones)
   );
   check(
@@ -272,8 +272,8 @@ async function checkUi(cdp, sessionId) {
     }))()`
   );
   check(
-    `工具文件夹第一层是 13 个组菜单项（没有标题+长列表，${folder.items} 项）`,
-    folder.open && folder.heads === 0 && folder.items === 13 && ['线工具', '圆工具', '三角形的心', '度量', '变换'].every((t) => folder.labels.includes(t)),
+    `工具文件夹第一层是 14 个组菜单项（没有标题+长列表，${folder.items} 项）`,
+    folder.open && folder.heads === 0 && folder.items === 14 && ['线工具', '圆工具', '三角形的心', '度量', '变换'].every((t) => folder.labels.includes(t)),
     json(folder)
   );
   await clickByText(cdp, sessionId, '#pop', '三角形的心');
@@ -2337,16 +2337,16 @@ async function checkToolGroups(cdp, sessionId) {
     folder: document.querySelectorAll('#palette .tool-folder').length,
     heads: document.querySelectorAll('#palette [data-group-head]').length
   }))()`);
-  check('左侧图标条：7 个主工具 + 1 个工具文件夹，没有常驻分组标题',
-    palette.tools === 7 && palette.folder === 1 && palette.heads === 0, json(palette));
+  check('左侧图标条：9 个主工具 + 1 个工具文件夹，没有常驻分组标题',
+    palette.tools === 9 && palette.folder === 1 && palette.heads === 0, json(palette));
   await clickSel(cdp, sessionId, '#palette .tool-folder');
   const folderPop = await evaluate(cdp, sessionId, `(() => ({
     heads: document.querySelectorAll('#pop .pop-group-head').length,
     items: document.querySelectorAll('#pop .pop-item').length
   }))()`);
   await shoot(cdp, sessionId, 'ui-tool-folder');
-  check('工具文件夹第一层仍是 13 个组菜单项（菜单栏收窄不影响「更多工具」）',
-    folderPop.heads === 0 && folderPop.items === 13, json(folderPop));
+  check('工具文件夹第一层仍是 14 个组菜单项（菜单栏收窄不影响「更多工具」）',
+    folderPop.heads === 0 && folderPop.items === 14, json(folderPop));
   await clickByText(cdp, sessionId, '#pop', '三角形的心');
   const folderSub = await evaluate(cdp, sessionId, `(() => ({
     back: document.querySelectorAll('#pop .pop-back').length,

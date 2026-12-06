@@ -228,6 +228,25 @@ export function encodePayload(w: ByteWriter, params: Params, extras: PayloadExtr
       w.f64(v.width);
       return;
     }
+    case ObjType.COORD_SYSTEM: {
+      const v = params.value;
+      w.f64(v.origin.x).f64(v.origin.y);
+      w.f64(v.unit).f64(v.rotation);
+      w.u8(v.bounded ? 1 : 0);
+      w.f64(v.xMin).f64(v.xMax).f64(v.yMin).f64(v.yMax);
+      w.u8(v.showGrid ? 1 : 0);
+      w.f64(v.gridStep);
+      return;
+    }
+    case ObjType.FUNCTION: {
+      const v = params.value;
+      w.str(v.source);
+      w.u32(exprByteLength(v.expr));
+      encodeExpr(w, v.expr);
+      w.f64(v.xMin).f64(v.xMax);
+      w.u32Sat(v.sampleCount);
+      return;
+    }
     // 8.4 里 payload 为空的类型：MIDPOINT / PERP_FOOT / 线类 / 平行 / 垂线 / 圆 / 弧(3P) / 多边形与三种内部
     default:
       return;
@@ -419,9 +438,41 @@ export function decodePayload(r: ByteReader, type: ObjType, ctx: DecodeCtx): FRe
       const p: Params = { type, value: { points, color, width } };
       return done(r, p, extras);
     }
+    case ObjType.COORD_SYSTEM: {
+      const origin = readVec(r);
+      const unit = r.f64Or(1);
+      const rotation = r.f64Or(0);
+      const bounded = r.u8Or(0);
+      const xMin = r.f64Or(-10);
+      const xMax = r.f64Or(10);
+      const yMin = r.f64Or(-10);
+      const yMax = r.f64Or(10);
+      const showGrid = r.u8Or(1);
+      const gridStep = r.f64Or(1);
+      if (bounded > 1 || showGrid > 1) return ferr('bad_enum', { field: 'coord_flags', code: Math.max(bounded, showGrid), max: 1 });
+      const p: Params = {
+        type,
+        value: { origin, unit, rotation, bounded: bounded === 1, xMin, xMax, yMin, yMax, showGrid: showGrid === 1, gridStep }
+      };
+      return done(r, p, extras);
+    }
+    case ObjType.FUNCTION: {
+      const source = r.str();
+      const exprLen = r.u32();
+      if (r.failed) return faultOf(r)!;
+      if (!r.has(exprLen)) {
+        return ferr('payload_overrun', { field: 'function_expr', len: exprLen, remaining: r.remaining });
+      }
+      const expr = decodeExpr(r.child(exprLen));
+      if (!expr.ok) return expr;
+      const xMin = r.f64();
+      const xMax = r.f64();
+      const sampleCount = r.u32();
+      const p: Params = { type, value: { source, expr: expr.value, xMin, xMax, sampleCount } };
+      return done(r, p, extras);
+    }
     case ObjType.MIDPOINT:
-    case ObjType.PERP_FOOT:
-    case ObjType.CUT_POINT:
+    case ObjType.PERP_FOOT:    case ObjType.CUT_POINT:
     case ObjType.SYMMEDIAN_POINT:
     case ObjType.ISOGONAL_CONJUGATE:
     case ObjType.ORTHOCENTER:

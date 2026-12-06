@@ -14,9 +14,13 @@ import { captureFragment, duplicateTarget, installFragment, type Fragment } from
 import { ANIM_DURATION, animatableOf, writeAnimValue, type AnimEase, type AnimLoop } from '../document/animation';
 import { FONT_FLAG, GRID_MODE, type StyleRecord } from '../io/gsb/model';
 import { isNullableNumField } from '../core/objects/params';
+import type { Params } from '../core/objects/params';
+import { ObjType } from '../core/objects/types';
+import { compileFunctionSource } from '../core/expression/function';
+import { DEFAULT_FUNCTION_SAMPLES } from '../core/limits';
 import type { PageFlagName } from '../document/map';
 import { boundsOf } from '../render/display';
-import { ZOOM_STEP, fitTo, oneToOne, unionBox, zoomAtScreen, type WorldBox } from '../render/viewport';
+import { screenToWorld, ZOOM_STEP, fitTo, oneToOne, unionBox, zoomAtScreen, type WorldBox } from '../render/viewport';
 import type { UiAction } from '../ui/action';
 import { GRID_MODE_LABELS } from '../ui/menu';
 import { NUM_FIELD_LABELS } from '../ui/panel';
@@ -71,7 +75,109 @@ export function applyAction(host: ShellHost, action: UiAction): void {
     case 'dialog':
       host.openDialog(action.which);
       return;
+    case 'graph':
+      applyGraph(host, action);
+      return;
   }
+}
+
+/* ------------------------------------------------------------ 坐标系与函数图像 */
+
+/**
+ * 坐标系与函数图像（2.11）的落地处。
+ *
+ * 两者都是普通文档对象，因此插入/更新照样包在 `host.commit` 里：
+ * 撤销栈、快照与 `.gsb` 往返都不需要为它们开第二条路。
+ * 表达式编译在内核的表达式引擎里做；这里只负责把失败原因报给状态栏。
+ */
+function applyGraph(host: ShellHost, action: UiAction & { kind: 'graph' }): void {
+  const page = host.page;
+  switch (action.op) {
+    case 'addCoord': {
+      const origin =
+        action.origin ??
+        screenToWorld(page.viewport, { x: page.viewport.size.width / 2, y: page.viewport.size.height / 2 });
+      const made = host.commit({ label: '插入坐标系' }, () =>
+        page.add({ type: ObjType.COORD_SYSTEM, value: { origin, ...action.coord } })
+      );
+      reportMade(host, made, '坐标系');
+      break;
+    }
+    case 'updateCoord': {
+      const node = page.scene.node(action.id);
+      if (node === undefined || node.params.type !== ObjType.COORD_SYSTEM) {
+        host.notice('这个坐标系已经不在文档里');
+        break;
+      }
+      const params: Params = {
+        type: ObjType.COORD_SYSTEM,
+        value: { origin: node.params.value.origin, ...action.coord }
+      };
+      host.commit({ label: '调整坐标系', ids: [action.id] }, () => page.scene.replaceParams(action.id, params));
+      break;
+    }
+    case 'addFunction': {
+      const built = functionParams(action.source, action.xMin, action.xMax);
+      if (!built.ok) {
+        host.notice(`函数图像没有插入：${built.why}`);
+        break;
+      }
+      const parents = action.coordId === undefined ? [] : [action.coordId];
+      const made = host.commit({ label: '插入函数图像' }, () => page.add(built.params, parents));
+      reportMade(host, made, '函数图像');
+      break;
+    }
+    case 'updateFunction': {
+      const node = page.scene.node(action.id);
+      if (node === undefined || node.params.type !== ObjType.FUNCTION) {
+        host.notice('这个函数图像已经不在文档里');
+        break;
+      }
+      const built = functionParams(action.source, action.xMin, action.xMax);
+      if (!built.ok) {
+        host.notice(`函数图像没有更新：${built.why}`);
+        break;
+      }
+      const params: Params = {
+        type: ObjType.FUNCTION,
+        value: { ...built.params.value, sampleCount: node.params.value.sampleCount }
+      };
+      host.commit({ label: '调整函数图像', ids: [action.id] }, () => page.scene.replaceParams(action.id, params));
+      break;
+    }
+  }
+  host.refresh();
+}
+
+function functionParams(
+  source: string,
+  xMin: number,
+  xMax: number
+): { readonly ok: true; readonly params: Extract<Params, { type: ObjType.FUNCTION }> } | { readonly ok: false; readonly why: string } {
+  if (!Number.isFinite(xMin) || !Number.isFinite(xMax) || !(xMin < xMax)) {
+    return { ok: false, why: '横坐标区间需要两个数，且起点小于终点' };
+  }
+  const compiled = compileFunctionSource(source);
+  if (!compiled.ok) {
+    const where = compiled.error.detail?.['index'];
+    return { ok: false, why: `表达式有误${where === undefined ? '' : `（位置 ${String(where)}）`}` };
+  }
+  return {
+    ok: true,
+    params: {
+      type: ObjType.FUNCTION,
+      value: { source, expr: compiled.value, xMin, xMax, sampleCount: DEFAULT_FUNCTION_SAMPLES }
+    }
+  };
+}
+
+function reportMade(host: ShellHost, made: { readonly id: number; readonly ok: boolean }, what: string): void {
+  if (!made.ok) {
+    host.notice(`${what}没有插入：参数不合法`);
+    return;
+  }
+  const node = host.page.scene.node(made.id);
+  host.notice(node !== undefined && node.state !== 'valid' ? `${what}已插入，但当前参数画不出来` : `已插入${what}`);
 }
 
 /* ------------------------------------------------------------------ 页面位 */

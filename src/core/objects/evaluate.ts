@@ -1,5 +1,6 @@
 import type { CircleGeom, Geometry, LineishGeom, MeasureRange, PointGeom } from '../geometry/geometry';
 import { isLineish } from '../geometry/geometry';
+import type { CoordGeom } from '../geometry/geometry';
 import type { Vec2 } from '../geometry/vec2';
 import { angleOf, dist, fromAngle, fromTo, lenSq, same, sub, unit } from '../geometry/vec2';
 import { REL_EPS, normalizeAngle } from '../geometry/tolerance';
@@ -25,6 +26,7 @@ import {
 } from '../geometry/measure';
 import type { AngleUnit } from '../geometry/measure';
 import { evalRpn } from '../expression/eval';
+import { evalFunctionAt } from '../expression/function';
 import type { RefRole } from '../expression/ast';
 import { err, ok, type Degenerate, type Result } from '../result';
 import {
@@ -73,6 +75,7 @@ import {
   LOCUS_CIRCLE_POINTS,
   LOCUS_RDP_RATIO,
   LOCUS_RDP_ROUNDS,
+  MAX_FUNCTION_SAMPLES,
   MAX_ITER_DEPTH,
   MAX_ITER_OBJECTS,
   MAX_LOCUS_POINTS,
@@ -552,8 +555,88 @@ function locus(ctx: EvalContext): Result<Geometry> {
   return ok({ kind: 'locus', curves: kept });
 }
 
-/** 深度：常数或取自父对象里的最后一个 PARAMETER（2.7「深度为常数或由参数对象控制」） */
-function iterationDepth(ctx: EvalContext, p: IterationParams): Result<number> {
+/* ------------------------------------------------------------ 坐标系与函数图像 */
+
+/** 数学坐标 → 世界坐标：world = origin + unit · R(rotation) · (x, y) */
+function coordToWorld(c: CoordGeom, x: number, y: number): Vec2 {
+  const cos = Math.cos(c.rotation);
+  const sin = Math.sin(c.rotation);
+  const sx = c.unit * x;
+  const sy = c.unit * y;
+  return { x: c.origin.x + sx * cos - sy * sin, y: c.origin.y + sx * sin + sy * cos };
+}
+
+/**
+ * 坐标系求值：payload 原样成为几何，只做合法性检查。
+ * `bounded` 的范围在求值期就要求有序——渲染层据此决定轴与网格画到哪儿，
+ * 让坏范围在对象层变成 invalid，比在渲染层静默画一条反向的轴容易诊断。
+ */
+function coordSystem(ctx: EvalContext): Result<Geometry> {
+  const p = pick(ctx.params, ObjType.COORD_SYSTEM);
+  if (!p.ok) return p;
+  const v = p.value;
+  if (!Number.isFinite(v.unit) || v.unit <= 0) return err('invalid_input', { why: 'coord_unit', unit: v.unit });
+  if (!Number.isFinite(v.rotation)) return err('numeric', { why: 'coord_rotation', rotation: v.rotation });
+  if (!Number.isFinite(v.gridStep) || v.gridStep <= 0) return err('invalid_input', { why: 'coord_grid_step', step: v.gridStep });
+  if (![v.xMin, v.xMax, v.yMin, v.yMax].every(Number.isFinite)) return err('numeric', { why: 'coord_range' });
+  if (!(v.xMin < v.xMax) || !(v.yMin < v.yMax)) return err('invalid_input', { why: 'coord_range_ordered', xMin: v.xMin, xMax: v.xMax, yMin: v.yMin, yMax: v.yMax });
+  return ok({ kind: 'coord', ...v });
+}
+
+/**
+ * 函数图像 y = f(x)：在 [xMin, xMax] 上等距采样，逐点求值后拼成折线。
+ * 采样失败（NaN、定义域外）处断开而不是让整条曲线作废——这与 LOCUS 的「丢掉坏样本」同一口径。
+ * 父对象存在时必须是坐标系：函数图像按那个坐标系的单位与原点落进世界坐标；没有父对象时按 1:1 画。
+ */
+function functionGraph(ctx: EvalContext): Result<Geometry> {
+  const p = pick(ctx.params, ObjType.FUNCTION);
+  if (!p.ok) return p;
+  const v = p.value;
+  if (!Number.isFinite(v.xMin) || !Number.isFinite(v.xMax)) return err('numeric', { why: 'function_range', xMin: v.xMin, xMax: v.xMax });
+  if (!(v.xMin < v.xMax)) return err('invalid_input', { why: 'function_range_ordered', xMin: v.xMin, xMax: v.xMax });
+  const n = v.sampleCount;
+  if (!Number.isInteger(n) || n < 1) return err('invalid_input', { why: 'function_sample_count', sampleCount: n });
+  if (n > MAX_FUNCTION_SAMPLES) return err('limit_exceeded', { why: 'function_sample_count', sampleCount: n, max: MAX_FUNCTION_SAMPLES });
+  if (v.expr.length === 0) return err('invalid_input', { why: 'function_empty_expr' });
+
+  const host = ctx.parents[0];
+  if (host !== undefined && host.kind !== 'coord') {
+    return err('unsupported', { expected: 'coord', got: host.kind });
+  }
+  const coord = host?.kind === 'coord' ? host : null;
+
+  const curves: Vec2[][] = [];
+  let current: Vec2[] = [];
+  let firstError: Degenerate | null = null;
+  const flush = (): void => {
+    if (current.length >= 2) curves.push(simplifyCurve(current));
+    current = [];
+  };
+  for (let i = 0; i <= n; i++) {
+    const x = v.xMin + ((v.xMax - v.xMin) * i) / n;
+    const y = evalFunctionAt(v.expr, x);
+    if (!y.ok) {
+      firstError ??= y.error;
+      flush();
+      continue;
+    }
+    // 极端值当作不连续（tan 的渐近线附近）：连上去会得到一条横扫全屏的竖线
+    if (!Number.isFinite(y.value) || Math.abs(y.value) > 1e7) {
+      flush();
+      continue;
+    }
+    current.push(coord === null ? { x, y: y.value } : coordToWorld(coord, x, y.value));
+  }
+  flush();
+  if (curves.length === 0) {
+    return firstError === null
+      ? err('invalid_input', { why: 'function_no_valid_sample' })
+      : err(firstError.reason, firstError.detail);
+  }
+  return ok({ kind: 'locus', curves });
+}
+
+/** 深度：常数或取自父对象里的最后一个 PARAMETER（2.7「深度为常数或由参数对象控制」） */function iterationDepth(ctx: EvalContext, p: IterationParams): Result<number> {
   let raw: number;
   if (p.depthSource === 0) {
     raw = p.depth;
@@ -1224,6 +1307,10 @@ export const EVALUATORS: Partial<Record<ObjType, Evaluator>> = {
   },
 
   [ObjType.LOCUS]: (ctx) => locus(ctx),
+
+  [ObjType.COORD_SYSTEM]: (ctx) => coordSystem(ctx),
+
+  [ObjType.FUNCTION]: (ctx) => functionGraph(ctx),
 
   [ObjType.ITERATION]: (ctx) => iteration(ctx),
 

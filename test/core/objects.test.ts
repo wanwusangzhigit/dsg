@@ -1,3 +1,4 @@
+import { compileFunctionSource } from '../../src/core/expression/function';
 import { describe, it, expect } from 'vitest';
 import { evaluate } from '../../src/core/objects/evaluate';
 import { ObjType } from '../../src/core/objects/types';
@@ -621,5 +622,73 @@ describe('M8b 预设工具：旁切圆与 Brocard 点的求值器接线', () => 
     expectErr(evaluate(ObjType.EXCIRCLE, flat, noP(ObjType.EXCIRCLE)), 'collinear');
     expectErr(evaluate(ObjType.BROCARD_FIRST, flat, noP(ObjType.BROCARD_FIRST)), 'collinear');
     expectErr(evaluate(ObjType.BROCARD_SECOND, flat, noP(ObjType.BROCARD_SECOND)), 'collinear');
+  });
+});
+
+describe('坐标系与函数图像（2.11）', () => {
+  const coordParams = (over: Record<string, unknown> = {}): Params =>
+    ({
+      type: ObjType.COORD_SYSTEM,
+      value: {
+        origin: { x: 0, y: 0 },
+        unit: 1,
+        rotation: 0,
+        bounded: false,
+        xMin: -5,
+        xMax: 5,
+        yMin: -5,
+        yMax: 5,
+        showGrid: true,
+        gridStep: 1,
+        ...over
+      }
+    }) as Params;
+
+  const fnParams = (xMin: number, xMax: number, source: string, sampleCount = 8): Params => {
+    const built = compileFunctionSource(source);
+    if (!built.ok) throw new Error(`表达式编译失败：${built.error.reason}`);
+    return { type: ObjType.FUNCTION, value: { source, expr: built.value, xMin, xMax, sampleCount } };
+  };
+
+  it('坐标系求值原样返回几何，单位非正 / 范围倒置是 invalid_input', () => {
+    const g = expectOk(evaluate(ObjType.COORD_SYSTEM, [], coordParams({ unit: 2, bounded: true })));
+    if (g.kind !== 'coord') throw new Error(`期望 coord，实际 ${g.kind}`);
+    expect(g.unit).toBe(2);
+    expect(g.bounded).toBe(true);
+    expectErr(evaluate(ObjType.COORD_SYSTEM, [], coordParams({ unit: 0 })), 'invalid_input');
+    expectErr(evaluate(ObjType.COORD_SYSTEM, [], coordParams({ xMin: 3, xMax: -3 })), 'invalid_input');
+  });
+
+  it('y=x^2 在世界坐标里按 1:1 采样，端点数值正确', () => {
+    const g = expectOk(evaluate(ObjType.FUNCTION, [], fnParams(-2, 2, 'x^2')));
+    if (g.kind !== 'locus') throw new Error(`期望 locus，实际 ${g.kind}`);
+    expect(g.curves.length).toBe(1);
+    const pts = g.curves[0]!;
+    expectVec(pts[0]!, P(-2, 4));
+    expectVec(pts.at(-1)!, P(2, 4));
+    expect(pts.some((p) => Math.abs(p.x) < 1e-9 && Math.abs(p.y) < 1e-9)).toBe(true);
+  });
+
+  it('父对象是坐标系时按它的原点与单位落图', () => {
+    const host = expectOk(
+      evaluate(ObjType.COORD_SYSTEM, [], coordParams({ origin: { x: 10, y: 5 }, unit: 2, bounded: true }))
+    );
+    const g = expectOk(evaluate(ObjType.FUNCTION, [host], fnParams(0, 1, 'x', 4)));
+    if (g.kind !== 'locus') throw new Error(`期望 locus，实际 ${g.kind}`);
+    const pts = g.curves[0]!;
+    expectVec(pts[0]!, P(10, 5));
+    expectVec(pts.at(-1)!, P(12, 7));
+  });
+
+  it('1/x 在 x=0 处断开成两段，而不是连出一条竖线', () => {
+    const g = expectOk(evaluate(ObjType.FUNCTION, [], fnParams(-1, 1, '1/x', 8)));
+    if (g.kind !== 'locus') throw new Error(`期望 locus，实际 ${g.kind}`);
+    expect(g.curves.length).toBe(2);
+  });
+
+  it('横坐标区间倒置 / 采样数越界都拒绝', () => {
+    expectErr(evaluate(ObjType.FUNCTION, [], fnParams(1, -1, 'x')), 'invalid_input');
+    expectErr(evaluate(ObjType.FUNCTION, [], fnParams(0, 1, 'x', 0)), 'invalid_input');
+    expectErr(evaluate(ObjType.FUNCTION, [], fnParams(0, 1, 'x', 999999)), 'limit_exceeded');
   });
 });

@@ -59,6 +59,7 @@ const TOOL_MENU_IDS: readonly MenuId[] = ['tools', 'construct', 'measure', 'tran
  */
 const TOOL_GLYPHS: Record<string, string> = {
   select: '↖',
+  hand: '✋',
   point: '•',
   segment: '╱',
   ray: '→',
@@ -67,7 +68,8 @@ const TOOL_GLYPHS: Record<string, string> = {
   circle: '○',
   'circle-radius': '◎',
   'circle-3p': '◍',
-  polygon: '△'
+  polygon: '△',
+  coord: '#'
 };
 
 /** 浮层与视口边缘留的那一格（布局常量归布局层，禁止事项 4） */
@@ -145,7 +147,7 @@ export class Chrome {
   }
 
   /**
-   * 左侧 44px 图标条：七个主工具的图标（线与圆已各合并为一颗）+ 「工具文件夹」+ 偏好退路。
+   * 左侧 44px 图标条：九个主工具的图标（线与圆已各合并为一颗）+ 「工具文件夹」+ 偏好退路。
    * 主工具与其余 50 条工具都取自同一份 `ui/menu` 投影，这里不另列清单；
    * 图标只是呈现，工具行为仍在状态机与动作层。
    */

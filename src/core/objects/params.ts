@@ -143,6 +143,43 @@ export interface InkParams {
 export interface NoParams {}
 
 /**
+ * 坐标系（2.11）。内核里是一等对象，因此画布上可以有任意多组，互不影响。
+ * `bounded` 为 true 时四条轴只画到 [xMin,xMax]×[yMin,yMax] 的矩形边界，
+ * 为 false 时轴与网格延伸到视口边缘。`unit` 是每个数学单位对应的世界长度。
+ */
+export interface CoordParams {
+  origin: Vec2;
+  /** 一个数学单位对应的世界长度（> 0） */
+  unit: number;
+  /** 数学轴相对世界坐标的逆时针旋转角（弧度） */
+  rotation: number;
+  /** true = 不无限延伸，轴/网格只画在给定矩形内 */
+  bounded: boolean;
+  xMin: number;
+  xMax: number;
+  yMin: number;
+  yMax: number;
+  showGrid: boolean;
+  /** 网格与刻度间隔（数学单位，> 0） */
+  gridStep: number;
+}
+
+/**
+ * 函数图像 y = f(x)。
+ * `expr` 是编译后的 RPN，独立变量在源文本里写作 `x`，编译前统一替换成 `$0`，
+ * 求值时由求值器把 0 解析成当前采样横坐标（见 `core/expression/function.ts`）。
+ * `source` 保留用户原文，面板与对话框回显用；它与 `expr` 必须由同一次编译产生。
+ */
+export interface FunctionParams {
+  source: string;
+  expr: readonly ExprToken[];
+  xMin: number;
+  xMax: number;
+  /** 采样段数；非正或越过上限是求值失败（与 LOCUS 同一口径） */
+  sampleCount: number;
+}
+
+/**
  * LOCUS 的 payload（8.4：`sample_count u32` + `t_min f64` + `t_max f64` + `cached_polyline`）。
  * `cached_polyline` 是**缓存口径**，与 TRANSFORM_IMAGE 的 matrix 同类：真值来自采样，
  * 读文件时丢弃并重算即可，因此这里不占字段（追加方案见 ARCHITECTURE.md 第 7.7 节）。
@@ -347,7 +384,9 @@ export type Params =
   | { type: ObjType.LOCUS; value: LocusParams }
   | { type: ObjType.ITERATION; value: IterationParams }
   | { type: ObjType.TEXT; value: TextParams }
-  | { type: ObjType.INK; value: InkParams };
+  | { type: ObjType.INK; value: InkParams }
+  | { type: ObjType.COORD_SYSTEM; value: CoordParams }
+  | { type: ObjType.FUNCTION; value: FunctionParams };
 
 export type ParamsType = Params['type'];
 

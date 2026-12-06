@@ -8,10 +8,11 @@
  * 加一行。第 9 节 #70 的可验证形式就是：**本文件的代码里不出现任何按工具 id 的比较**
  * （`tools.test.ts` 用 `?raw` 读入本文件、剥掉注释后扫这一点）。
  *
- * 三条通路（`ToolBehavior`）：
- *   `select`   —— 选择、拖动、框选、平移，不产生几何
- *   `freePoint`—— 一次点击落一个点（点工具，2.1 的两形态）
+ * 四条通路（`ToolBehavior`）：
+ *   `select`   —— 选择、拖动、框选，不产生几何
+ *   `freePoint`—— 一次点击落一个点（点工具、零签名的坐标系插入）
  *   `slots`    —— 按签名攒参数，凑齐即构造
+ *   `pan`      —— 抓手工具：左键拖动平移画布（与中键 / Space 共用同一相位）
  *
  * `slots` 通路里「点空白」不是空操作：只要这一格的槽位收得到一个点，落点就装成一个**隐式自由点**
  * （`implicitFilling`），提交时由 `apply.ts` 先建进文档。理由只有一条——4.3 要求悬停预览
@@ -180,6 +181,13 @@ export class ToolMachine {
         return this.downFreePoint(ctx, px);
       case 'slots':
         return this.downSlots(ctx, px);
+      case 'pan':
+        // 抓手工具：左键按下即进入与中键/Space 同一条平移通路，松手结束
+        this.pan = { vp: ctx.vp, startPx: px };
+        this.phase = 'pan';
+        this.cursor = 'grabbing';
+        this.status = '拖动画布（松手结束）';
+        return this.result(ctx, [], true);
     }
   }
 
@@ -283,7 +291,7 @@ export class ToolMachine {
     // 判据取自工具的数据（签名长度），不是工具 id——#70 要求机器只读表
     this.status =
       this.tool.signature.length === 0
-        ? `已${this.tool.label}：在右侧面板改它的值与区间`
+        ? (this.tool.afterStatus ?? `已${this.tool.label}`)
         : canHost
           ? '已在对象上作点'
           : '已作自由点';
@@ -406,6 +414,13 @@ export class ToolMachine {
       const next = panByScreen(this.pan.vp, moved.x, moved.y);
       const changed = next.origin.x !== ctx.vp.origin.x || next.origin.y !== ctx.vp.origin.y;
       return this.result(ctx, [], changed, changed ? next : null);
+    }
+
+    // 抓手工具在空闲时始终是「可抓」的光标：指针压到对象上也不该变成禁止符
+    if (this.tool.behavior === 'pan') {
+      this.cursor = 'grab';
+      this.status = '拖动画布';
+      return this.result(ctx, [], false);
     }
 
     if (this.phase === 'dragPoint') {
@@ -807,7 +822,8 @@ const TYPE_LABELS: Partial<Record<ObjType, string>> = {
   [ObjType.ACTION_BUTTON]: '操作按钮',
   [ObjType.CUSTOM_TOOL_INSTANCE]: '自定义工具',
   [ObjType.COORD_SYSTEM]: '坐标系',
-  [ObjType.GRID]: '网格'
+  [ObjType.GRID]: '网格',
+  [ObjType.FUNCTION]: '函数图像'
 };
 
 export function typeLabel(type: ObjType): string {
@@ -841,6 +857,8 @@ function labelOfKind(g: Geometry): string {
       return '度量';
     case 'locus':
       return '轨迹';
+    case 'coord':
+      return '坐标系';
     case 'iteration':
       return '迭代';
     case 'text':

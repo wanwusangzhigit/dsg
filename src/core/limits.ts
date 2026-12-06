@@ -45,6 +45,12 @@ export const LOCUS_RDP_ROUNDS = 12;
 /** 圆族边界里「一个端点成员圆」用多少段折线近似（纯显示精度，与求值正确性无关） */
 export const LOCUS_CIRCLE_POINTS = 96;
 
+/** 函数图像的采样段数上限（与轨迹同量级：每帧最多几千次栈机求值） */
+export const MAX_FUNCTION_SAMPLES = 4096;
+
+/** 函数图像默认采样段数：足够平滑，又不会让拖动时每帧的开销失控 */
+export const DEFAULT_FUNCTION_SAMPLES = 512;
+
 /** 迭代深度上限（2.7「深度为常数或由参数对象控制」；第 13 章 #7 的答复） */
 export const MAX_ITER_DEPTH = 12;
 

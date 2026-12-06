@@ -1012,6 +1012,21 @@ describe('平移、缩放与临时抓手（4.6 / 4.3）', () => {
     expect(h.machine.currentPhase).toBe('idle');
   });
 
+  it('抓手工具：左键按下即进入平移，松手结束，不构造任何对象', () => {
+    const h = new Harness(toolOrThrow('hand'));
+    const before = h.vp.origin;
+    const startPx = h.px(W(4, 4));
+    const down = h.down(W(4, 4), { button: 'left' });
+    expect(down.cursor).toBe('grabbing');
+    expect(h.machine.currentPhase).toBe('pan');
+    h.movePx({ x: startPx.x + 40, y: startPx.y - 40 }, { button: 'none' });
+    expectNear(h.vp.origin.x, before.x - 1);
+    expectNear(h.vp.origin.y, before.y - 1);
+    h.up(W(5, 5), { button: 'left' });
+    expect(h.machine.currentPhase).toBe('idle');
+    expect(h.scene.idsInDepOrder()).toHaveLength(0);
+  });
+
   it('中键拖动改视口，origin 按屏幕位移的反方向走（7.1 的平移语义）', () => {
     const h = new Harness(toolOrThrow('point'));
     const before = h.vp.origin;

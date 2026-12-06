@@ -17,6 +17,7 @@ export * from './expression/funcs';
 export * from './expression/parse';
 export * from './expression/compile';
 export * from './expression/eval';
+export * from './expression/function';
 export * from './graph/depGraph';
 export * from './objects/types';
 export * from './objects/params';

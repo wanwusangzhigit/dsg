@@ -251,6 +251,9 @@ function traitsOf(kind: Geometry['kind'] | null): StyleTraits {
       return { stroke: true, fill: false, width: true, lineStyle: false, point: false, text: false, measure: false, labelable: false };
     case 'measure':
       return { stroke: true, fill: false, width: false, lineStyle: false, point: false, text: true, measure: true, labelable: false };
+    case 'coord':
+      // 坐标系的外观由自己的轴/网格口径决定，样式面板只留标签与层级
+      return { stroke: false, fill: false, width: false, lineStyle: false, point: false, text: false, measure: false, labelable: true };
   }
 }
 

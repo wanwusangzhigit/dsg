@@ -15,6 +15,7 @@
  */
 
 import { defaultMeta } from '../io/gsb/model';
+import { ObjType } from '../core/objects/types';
 import { copyPng, encodeUtf8, outputBytes, pdfBytesOf, readGsbFile } from './exports';
 import { desktopBridge } from './desktop';
 import type { UiAction } from '../ui/action';
@@ -24,7 +25,7 @@ import { animationGroups, documentRows, iterationGroups, propertyGroups } from '
 import { defaultPrefs, type UiPrefs } from '../ui/prefs';
 import { defaultShortcuts, isBindable, shortcutCollisions } from '../ui/shortcuts';
 import type { ShellHost } from './host';
-import { MAX_DIVISIONS, MIN_DIVISIONS } from '../interaction/tools';
+import { MAX_DIVISIONS, MIN_DIVISIONS, COORD_DEFAULTS } from '../interaction/tools';
 import { isEditingIn, makeButton, rowControl } from './row_control';
 
 /** 「快捷键与手势…」里那一栏手势。逐条对应 `shell/app.ts` 真实实现了的输入路径（不写没有的手势） */
@@ -142,6 +143,10 @@ export class Dialogs {
         return this.card('迭代表', this.iterBody(), '深度与深度来源都在对象的 payload 里，随 `.dsg` 保存；分级着色由渲染层按层数取');
       case 'divisions':
         return this.card('等分份数', this.divisionsBody(), '份数属会话设置（默认 3），不进文档；每次选中 n 等分工具都会再问一次');
+      case 'coordinateSystem':
+        return this.card('坐标系', this.coordinateSystemBody(), '坐标系是文档里的对象：可以插入多组，各自设置是否有限延伸；改动即时生效');
+      case 'functionGraph':
+        return this.card('函数图像', this.functionGraphBody(), '绘制 y = f(x)；选择一个坐标系时按它的原点与单位落图，选「世界坐标」时按 1:1 绘制');
       case 'renamePage':
         return this.card('重命名页面', this.renamePageBody(), '页名只写进 PAGE，不参与对象编号（8.4）');
       case 'about':
@@ -554,6 +559,186 @@ export class Dialogs {
 
   /** 待接的对话框：文案取自菜单模型，不在这里重抄一遍待办（文件头规矩 2） */
   /* ------------------------------------------------------- M6 写出侧（#126） */
+
+  /* -------------------------------------------- 坐标系与函数图像（2.11） */
+
+  /** 文档里所有坐标系对象（按 id 升序，与对象列表同序） */
+  private coordIds(): number[] {
+    return this.host.page
+      .items()
+      .filter((i) => i.type === ObjType.COORD_SYSTEM)
+      .map((i) => i.id)
+      .sort((a, b) => a - b);
+  }
+
+  private coordName(id: number): string {
+    const label = this.host.page.metaOf(id).label;
+    return label.length > 0 ? `${label}（#${id}）` : `#${id}`;
+  }
+
+  /**
+   * 「坐标系…」：已有坐标系逐个列出，单位 / 范围 / 有限延伸 / 网格都直接写回文档对象。
+   * 没有坐标系时给一个「在视图中心插入」的按钮——入口不藏在菜单的二级项里就没人找得到。
+   */
+  private coordinateSystemBody(): HTMLElement {
+    const box = document.createElement('div');
+    box.className = 'form';
+    const ids = this.coordIds();
+    if (ids.length === 0) {
+      box.appendChild(this.note('还没有坐标系。点画布上的「坐标系」工具插入，或点下面的按钮在视图中心插入一个。'));
+    }
+    for (const id of ids) {
+      const node = this.host.page.scene.node(id);
+      if (node === undefined || node.params.type !== ObjType.COORD_SYSTEM) continue;
+      const v = node.params.value;
+      const current = { ...v };
+      const update = (patch: Partial<typeof current>): void =>
+        this.run({ kind: 'graph', op: 'updateCoord', id, coord: { ...current, ...patch } });
+
+      const sec = document.createElement('section');
+      sec.className = 'group';
+      sec.dataset['group'] = `coord-${id}`;
+      const head = document.createElement('h3');
+      head.textContent = `坐标系 ${this.coordName(id)}`;
+      sec.appendChild(head);
+      sec.appendChild(this.numberRow('单位长度', v.unit, (n) => update({ unit: n }), { min: 0.0001, step: 0.1 }));
+      sec.appendChild(
+        rowControl(
+          {
+            key: `coord-bounded-${id}`,
+            label: '有限延伸',
+            kind: 'bool',
+            value: v.bounded,
+            action: { kind: 'graph', op: 'updateCoord', id, coord: { ...current, bounded: !v.bounded } }
+          },
+          (a) => this.run(a)
+        )
+      );
+      sec.appendChild(this.numberRow('x 最小', v.xMin, (n) => update({ xMin: n }), { step: 1 }));
+      sec.appendChild(this.numberRow('x 最大', v.xMax, (n) => update({ xMax: n }), { step: 1 }));
+      sec.appendChild(this.numberRow('y 最小', v.yMin, (n) => update({ yMin: n }), { step: 1 }));
+      sec.appendChild(this.numberRow('y 最大', v.yMax, (n) => update({ yMax: n }), { step: 1 }));
+      sec.appendChild(
+        rowControl(
+          {
+            key: `coord-grid-${id}`,
+            label: '显示网格',
+            kind: 'bool',
+            value: v.showGrid,
+            action: { kind: 'graph', op: 'updateCoord', id, coord: { ...current, showGrid: !v.showGrid } }
+          },
+          (a) => this.run(a)
+        )
+      );
+      sec.appendChild(this.numberRow('网格间隔', v.gridStep, (n) => update({ gridStep: n }), { min: 0.0001, step: 0.5 }));
+      box.appendChild(sec);
+    }
+    const add = makeButton('在视图中心插入坐标系', 'row-action');
+    add.dataset['act'] = 'coord-add';
+    add.addEventListener('click', () => {
+      this.run({ kind: 'graph', op: 'addCoord', coord: { ...COORD_DEFAULTS } });
+    });
+    box.appendChild(add);
+    return box;
+  }
+
+  /**
+   * 「函数图像…」：表达式 + 横坐标区间 + 目标坐标系。
+   * 若当前恰好选中一个函数图像，则改为编辑它（同一张表单，按钮变成「更新」）。
+   */
+  private functionGraphBody(): HTMLElement {
+    const page = this.host.page;
+    const selected = page.selection;
+    const editingId =
+      selected.length === 1 && page.scene.node(selected[0]!)?.params.type === ObjType.FUNCTION ? selected[0]! : null;
+    const editing = editingId === null ? null : page.scene.node(editingId)?.params;
+    const fn = editing !== null && editing !== undefined && editing.type === ObjType.FUNCTION ? editing.value : null;
+
+    const box = document.createElement('div');
+    box.className = 'form';
+    const coords = this.coordIds();
+    const options: (readonly [string, string])[] = [['', '世界坐标（1:1）'], ...coords.map((id) => [String(id), `坐标系 ${this.coordName(id)}`] as const)];
+    const select = this.selectControl('graph:coord', options);
+    if (fn !== null) {
+      const parent = page.scene.parentsOf(editingId!)[0];
+      select.value = parent === undefined ? '' : String(parent);
+    } else if (selected.length === 1) {
+      // 刚插入/选中的坐标系就是用户此刻在看的那个：默认把函数画在它上面，省一次下拉选择
+      const picked = page.scene.node(selected[0]!);
+      if (picked !== undefined && picked.params.type === ObjType.COORD_SYSTEM) select.value = String(selected[0]!);
+    }
+    box.appendChild(this.controlRow('目标坐标系', select));
+
+    const expr = document.createElement('input');
+    expr.type = 'text';
+    expr.dataset['field'] = 'graph:expr';
+    expr.value = fn?.source ?? 'x^2';
+    expr.placeholder = '例如 x^2、sin(x)、1/x';
+    box.appendChild(this.controlRow('y =', expr));
+
+    const xMin = this.numberInput(fn?.xMin ?? -5);
+    const xMax = this.numberInput(fn?.xMax ?? 5);
+    box.appendChild(this.controlRow('x 从', xMin));
+    box.appendChild(this.controlRow('到', xMax));
+
+    const go = makeButton(fn === null ? '插入函数图像' : '更新函数图像', 'primary');
+    go.dataset['act'] = 'graph-ok';
+    go.addEventListener('click', () => {
+      const from = Number(xMin.value);
+      const to = Number(xMax.value);
+      if (!Number.isFinite(from) || !Number.isFinite(to) || !(from < to)) {
+        this.host.notice('横坐标区间需要两个数，且起点小于终点');
+        return;
+      }
+      if (fn === null) {
+        const coordRaw = select.value;
+        const coordId = coordRaw === '' ? undefined : Number(coordRaw);
+        this.run({ kind: 'graph', op: 'addFunction', coordId, source: expr.value, xMin: from, xMax: to });
+      } else {
+        this.run({ kind: 'graph', op: 'updateFunction', id: editingId!, source: expr.value, xMin: from, xMax: to });
+      }
+      this.close();
+    });
+    expr.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') go.click();
+    });
+    box.appendChild(go);
+    box.appendChild(this.note('支持 + − × ÷ ^、括号与常用函数（sin、cos、ln、sqrt、abs …）；独立变量写作 x。'));
+    return box;
+  }
+
+  private numberInput(value: number): HTMLInputElement {
+    const inp = document.createElement('input');
+    inp.type = 'number';
+    inp.step = 'any';
+    inp.value = String(value);
+    inp.dataset['value'] = String(value);
+    return inp;
+  }
+
+  /** 一行数字框：失焦/回车即提交；非法输入退回原值而不是写一个 NaN 进文档 */
+  private numberRow(
+    label: string,
+    value: number,
+    onCommit: (n: number) => void,
+    opts: { readonly min?: number; readonly max?: number; readonly step?: number } = {}
+  ): HTMLElement {
+    const line = document.createElement('div');
+    line.className = 'row row-number';
+    const lab = document.createElement('label');
+    lab.textContent = label;
+    const inp = this.numberInput(value);
+    if (opts.min !== undefined) inp.min = String(opts.min);
+    if (opts.max !== undefined) inp.max = String(opts.max);
+    if (opts.step !== undefined) inp.step = String(opts.step);
+    inp.addEventListener('change', () => {
+      const n = Number(inp.value);
+      if (Number.isFinite(n)) onCommit(n);
+      else inp.value = String(value);
+    });
+    line.append(lab, inp);
+    return line;
+  }
 
   /** 「等分份数」：n 是会话设置，确认后下一次点线段/角就按这个份数出对象 */
   private divisionsBody(): HTMLElement {

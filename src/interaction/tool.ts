@@ -6,7 +6,7 @@
  * 如果每个工具自己写 `onPointerDown`，槽位机制就只是文档里的一句话。
  * 裁决（第 9 节 #70）：**工具是数据，状态机是代码**。工具只声明签名、参数工厂与预览函数，
  * 事件处理全部走同一个 `ToolMachine`；`SELECT` 与 `POINT` 这类不靠签名走的行为，
- * 用 `behavior` 标签分出三条通路（`select` / `freePoint` / `slots`），而不是让每个工具带一套回调。
+ * 用 `behavior` 标签分出四条通路（`select` / `freePoint` / `slots` / `pan`），而不是让每个工具带一套回调。
  */
 
 import type { Geometry } from '../core/geometry/geometry';
@@ -25,8 +25,8 @@ import type { SnapOptions } from '../render/snap';
 import type { BoxBand } from '../render/display';
 import type { Viewport } from '../render/viewport';
 
-/** 三条行为通路：选择与拖动、当场落点、按签名攒槽位 */
-export type ToolBehavior = 'select' | 'freePoint' | 'slots';
+/** 四条行为通路：选择与拖动、当场落点、按签名攒槽位、抓手平移 */
+export type ToolBehavior = 'select' | 'freePoint' | 'slots' | 'pan';
 
 /** 文档级的显示口径：构造度量对象时写进 params 的默认值 */
 export interface ToolDocs {
@@ -140,6 +140,11 @@ export interface Tool {
   readonly cursorIdle: CursorKind;
   /** 悬停在合法参数目标上时用什么（4.3 要求不同目标不同光标） */
   readonly cursorTarget: CursorKind;
+  /**
+   * 构造成功后状态栏的文案（可选）。缺省由状态机给「已<label>」。
+   * 零签名的插入类工具（新建参数、插入坐标系）靠它告诉用户下一步去哪改属性。
+   */
+  readonly afterStatus?: string;
   /**
    * 已装槽 → 本次构造需要的父对象个数；返回 null = 还不能提交，继续收集。
    * 函数本身为 null 表示「本工具不走签名收集」（选择工具、点工具），此时提交时机由 `behavior` 决定。

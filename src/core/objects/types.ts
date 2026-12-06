@@ -101,5 +101,7 @@ export enum ObjType {
   CUSTOM_TOOL_INSTANCE = 0x00e0,
 
   COORD_SYSTEM = 0x00f0,
-  GRID = 0x00f1
+  GRID = 0x00f1,
+  /** 函数图像 y = f(x)：采样后与 LOCUS 同形（折线族），父对象可选是一个坐标系 */
+  FUNCTION = 0x00f2
 }

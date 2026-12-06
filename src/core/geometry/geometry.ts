@@ -114,6 +114,25 @@ export interface ButtonGeom {
   readonly label: string;
 }
 
+/**
+ * 坐标系（2.11）。与页面级 `AxesConfig` 的区别是：它是文档里的对象，
+ * 因此可以有任意多组、随文档保存、可被单独选中删除。
+ * 坐标映射：world = origin + unit · R(rotation) · (x, y)。
+ */
+export interface CoordGeom {
+  readonly kind: 'coord';
+  readonly origin: Vec2;
+  readonly unit: number;
+  readonly rotation: number;
+  readonly bounded: boolean;
+  readonly xMin: number;
+  readonly xMax: number;
+  readonly yMin: number;
+  readonly yMax: number;
+  readonly showGrid: boolean;
+  readonly gridStep: number;
+}
+
 export type Geometry =
   | PointGeom
   | LineishGeom
@@ -126,7 +145,8 @@ export type Geometry =
   | LocusGeom
   | IterationGeom
   | MeasureGeom
-  | ButtonGeom;
+  | ButtonGeom
+  | CoordGeom;
 
 export function isLineish(g: Geometry): g is LineishGeom {
   return g.kind === 'segment' || g.kind === 'ray' || g.kind === 'line' || g.kind === 'vector';
@@ -194,6 +214,15 @@ export function geometryEquals(x: Geometry | null, y: Geometry | null): boolean 
     case 'button': {
       const o = y as ButtonGeom;
       return x.label === o.label && x.anchor.x === o.anchor.x && x.anchor.y === o.anchor.y;
+    }
+    case 'coord': {
+      const o = y as CoordGeom;
+      return (
+        x.origin.x === o.origin.x && x.origin.y === o.origin.y && x.unit === o.unit &&
+        x.rotation === o.rotation && x.bounded === o.bounded &&
+        x.xMin === o.xMin && x.xMax === o.xMax && x.yMin === o.yMin && x.yMax === o.yMax &&
+        x.showGrid === o.showGrid && x.gridStep === o.gridStep
+      );
     }
     case 'measure': {
       const o = y as MeasureGeom;

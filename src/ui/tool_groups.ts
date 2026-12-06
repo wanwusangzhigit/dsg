@@ -34,10 +34,11 @@ export interface ToolGroup {
  * 否则标题会在两个菜单里各出现一次而成员被拆散。
  */
 export const TOOL_GROUPS: readonly ToolGroup[] = [
-  { id: 'select-point', label: '选择与点', menu: 'tools', members: ['select', 'point'] },
+  { id: 'select-point', label: '选择与点', menu: 'tools', members: ['select', 'hand', 'point'] },
   { id: 'lines', label: '线工具', menu: 'tools', members: ['segment', 'ray', 'line', 'vector'] },
   { id: 'circles', label: '圆工具', menu: 'tools', members: ['circle', 'circle-radius', 'circle-3p', 'tangent', 'common-tangent'] },
   { id: 'polygons', label: '多边形', menu: 'tools', members: ['polygon'] },
+  { id: 'coords', label: '坐标系', menu: 'tools', members: ['coord'] },
 
   {
     id: 'basic-construct',

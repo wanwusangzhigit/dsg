@@ -672,7 +672,15 @@ const PROBES: readonly Params[] = [
   noParams(ObjType.SECTOR_INTERIOR),
   noParams(ObjType.BOW_INTERIOR),
   { type: ObjType.TEXT, value: { text: '直角三角形 \\(a^2+b^2=c^2\\)', anchor } },
-  { type: ObjType.INK, value: { points: [{ x: 1, y: 2 }, { x: 3, y: 4 }], color: 0x11223344, width: 0.25 } }
+  { type: ObjType.INK, value: { points: [{ x: 1, y: 2 }, { x: 3, y: 4 }], color: 0x11223344, width: 0.25 } },
+  {
+    type: ObjType.COORD_SYSTEM,
+    value: { origin: anchor, unit: 0.5, rotation: 0.25, bounded: true, xMin: -3, xMax: 4, yMin: -2, yMax: 5, showGrid: true, gridStep: 0.5 }
+  },
+  {
+    type: ObjType.FUNCTION,
+    value: { source: 'x^2', expr: [{ op: RpnOp.PUSH_PARAM, id: 0xffffffff }, { op: RpnOp.PUSH_NUMBER, value: 2 }, { op: RpnOp.BINOP, id: 4 }], xMin: -3, xMax: 3, sampleCount: 128 }
+  }
 ];
 
 describe('payload：codec 覆盖 EVALUATORS 的每一个类型', () => {
