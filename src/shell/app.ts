@@ -67,7 +67,8 @@ import { gsbBytesOf, lastDownload, pngBytesOf, svgTextOf, type ExportFrame } fro
 import type { ExportData, OpenResult, ShellHost } from './host';
 import { panelInputOf } from './panel_input';
 import { cssToRgba } from '../render/theme';
-import { InlineTextEditor } from './text_editor';
+import { DEFAULT_TEXT_FORMAT, InlineTextEditor, type TextFormat } from './text_editor';
+import { FONT_FLAG } from '../io/gsb/model';
 import { Tutorial } from './tutorial';
 
 /**
@@ -228,7 +229,7 @@ export class App implements ShellHost {
     this.dialogs = new Dialogs(this, dom.dialogs);
     this.textEditor = new InlineTextEditor(dom.stage, dom.textedit, dom.textGhost, dom.symbolbar, {
       locate: (point) => worldToScreen(this.page.viewport, point),
-      commitText: (point, text, id) => this.commitText(point, text, id),
+      commitText: (point, text, id, format) => this.commitText(point, text, id, format),
       notice: (text) => this.notice(text),
       onOpenChange: () => this.syncWhiteboard()
     });
@@ -602,7 +603,20 @@ export class App implements ShellHost {
   /** 点画布上的文字 → 就地编辑；点到空处 → 在该处新建。两种情况都不再弹模态框 */
   openTextDialog(point: Vec2, id?: number): void {
     this.chrome.closePop();
-    this.textEditor.open(point, id, id === undefined ? '' : this.textContentOf(id));
+    if (id === undefined) {
+      this.textEditor.open(point, id, '', { ...DEFAULT_TEXT_FORMAT });
+      return;
+    }
+    const style = this.page.styleOf(id);
+    const format: TextFormat = {
+      fontName: style.fontName || this.page.docs.defaultFont,
+      fontSize: style.fontSize > 0 ? style.fontSize : DEFAULT_TEXT_FORMAT.fontSize,
+      color: style.strokeColor,
+      bold: (style.fontFlags & FONT_FLAG.bold) !== 0,
+      italic: (style.fontFlags & FONT_FLAG.italic) !== 0,
+      underline: (style.fontFlags & FONT_FLAG.underline) !== 0
+    };
+    this.textEditor.open(point, id, this.textContentOf(id), format);
   }
 
   /** 新手教学：从首页「新手」板块或「帮助 › 新手教学」进来 */
@@ -615,11 +629,22 @@ export class App implements ShellHost {
     this.tutorial.stop();
   }
 
-  /** 就地编辑器确定后的落点：`id` 省略 = 新建，否则改那一条的正文（锚点不动） */
-  commitText(point: Vec2, text: string, id?: number): void {
+  /** 就地编辑器确定后的落点：`id` 省略 = 新建，否则改那一条的正文与样式（锚点不动） */
+  commitText(point: Vec2, text: string, id?: number, format?: TextFormat): void {
+    const flags =
+      (format === undefined ? 0 : format.bold ? FONT_FLAG.bold : 0) |
+      (format === undefined ? 0 : format.italic ? FONT_FLAG.italic : 0) |
+      (format === undefined ? 0 : format.underline ? FONT_FLAG.underline : 0);
+    const style = format === undefined ? null : {
+      fontName: format.fontName,
+      fontSize: format.fontSize,
+      strokeColor: format.color,
+      fontFlags: flags
+    };
     if (id === undefined) {
       this.commit({ label: '插入文字', roots: [] }, () => {
-        this.page.add({ type: ObjType.TEXT, value: { text, anchor: point } }, []);
+        const made = this.page.add({ type: ObjType.TEXT, value: { text, anchor: point } }, []);
+        if (made.ok && style !== null) this.page.setStyle(made.id, style);
       });
       this.notice('已插入文字');
     } else {
@@ -627,6 +652,7 @@ export class App implements ShellHost {
       const anchor = existing?.geometry?.kind === 'text' ? existing.geometry.anchor : point;
       this.commit({ label: '修改文字', roots: [id] }, () => {
         this.page.scene.setParams(id, ObjType.TEXT, { text, anchor });
+        if (style !== null) this.page.setStyle(id, style);
       });
       this.notice('已修改文字');
     }

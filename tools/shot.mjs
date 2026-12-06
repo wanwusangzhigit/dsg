@@ -47,6 +47,7 @@ async function main() {
       '--headless=new',
       '--no-sandbox',
       '--disable-gpu',
+      '--disable-dev-shm-usage',
       '--hide-scrollbars',
       '--force-device-scale-factor=1',
       '--window-size=1000,700',
@@ -2826,9 +2827,72 @@ async function checkTextMathDialog(cdp, sessionId) {
     })()`
   );
   check('底部符号栏点「×」插入 \\(\\times\\)（自动补定界符）', inserted.includes('\\(\\times\\)'), json({ inserted }));
+
+  // 底部格式栏：字体 / 字号 / 颜色 / 粗体 / 几何公式模板
+  const formatted = await evaluate(
+    cdp,
+    sessionId,
+    `(() => {
+      const font = document.querySelector('.sb-font');
+      font.value = 'Georgia';
+      font.dispatchEvent(new Event('change', { bubbles: true }));
+      const size = document.querySelector('.sb-size');
+      size.value = '20';
+      size.dispatchEvent(new Event('input', { bubbles: true }));
+      document.querySelector('.sb-fmt-btn[data-format="bold"]').click();
+      document.querySelector('.sb-color').click();
+      const swatches = [...document.querySelectorAll('.sb-swatch')];
+      swatches[3].click();
+      const quick = [...document.querySelectorAll('.sb-quick-key')].find((b) => b.textContent === '√');
+      quick.click();
+      const ta = document.querySelector('.text-input');
+      const preview = document.querySelector('.te-preview');
+      const ghost = document.getElementById('text-ghost');
+      const css = getComputedStyle(preview);
+      return {
+        value: ta.value,
+        font: css.fontFamily,
+        size: css.fontSize,
+        weight: css.fontWeight,
+        color: css.color,
+        ghostFont: getComputedStyle(ghost).fontFamily,
+        boldPressed: document.querySelector('.sb-fmt-btn[data-format="bold"]').getAttribute('aria-pressed')
+      };
+    })()`
+  );
+  check(
+    '格式栏能改字体 / 字号 / 颜色 / 粗体，并同步到预览与画布浮层',
+    formatted.font.includes('Georgia') &&
+      formatted.size === '20px' &&
+      formatted.weight === '700' &&
+      formatted.boldPressed === 'true' &&
+      formatted.ghostFont.includes('Georgia') &&
+      formatted.value.includes('\\sqrt'),
+    json(formatted)
+  );
+
   await shoot(cdp, sessionId, 'text-math');
-  await evaluate(cdp, sessionId, `document.querySelector('#textedit [data-te="cancel"]').click()`);
+  await evaluate(cdp, sessionId, `document.querySelector('#textedit [data-te="ok"]').click()`);
   await waitFor(cdp, sessionId, `document.getElementById('textedit').hidden === true && document.getElementById('symbolbar').hidden === true`);
+  const committed = await evaluate(
+    cdp,
+    sessionId,
+    `(() => {
+      const item = [...__app.app.page.items()].reverse().find((it) => it.type === 0x90);
+      if (item === undefined) return null;
+      const s = __app.app.page.styleOf(item.id);
+      return { fontName: s.fontName, fontSize: s.fontSize, fontFlags: s.fontFlags, strokeColor: s.strokeColor };
+    })()`
+  );
+  check(
+    '确定后字体 / 字号 / 颜色 / 粗体真正落进 TEXT 对象',
+    committed !== null &&
+      committed.fontName === 'Georgia' &&
+      committed.fontSize === 20 &&
+      (committed.fontFlags & 1) !== 0 &&
+      committed.strokeColor === 0xc5221fff,
+    json(committed)
+  );
 }
 
 /** 首页「新手」板块 + 真画布上的分步教学：每关靠对象增量放行，不是靠点「我已读完」 */

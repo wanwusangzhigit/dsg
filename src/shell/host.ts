@@ -18,6 +18,7 @@ import type { Vec2 } from '../core/geometry/vec2';
 import type { UiAction } from '../ui/action';
 import type { PanelInput } from '../ui/panel';
 import type { UiPrefs } from '../ui/prefs';
+import type { TextFormat } from '../ui/text_format';
 
 /**
  * 写出侧的数据出口（M6，#126）。界面只从这里拿字节 / 字符串，触发下载、写剪贴板由 `exports.ts` 的平台动作做。
@@ -140,7 +141,7 @@ export interface ShellHost {
   /** 打开就地文字 / 公式编辑器（不弹模态框）。`id` 省略 = 在 `point` 新建，给了 = 改那一条文本 */
   openTextDialog(point: Vec2, id?: number): void;
   /** 编辑器确定后的落点：新建或更新文本对象（坐标是世界坐标） */
-  commitText(point: Vec2, text: string, id?: number): void;
+  commitText(point: Vec2, text: string, id?: number, format?: TextFormat): void;
   /** 新手教学（首页「新手」板块与「帮助」菜单）：开始 / 结束。分步推进由教学卡片自己管 */
   startTutorial(): void;
   stopTutorial(): void;
