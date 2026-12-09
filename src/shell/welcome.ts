@@ -18,6 +18,8 @@ export interface WelcomeActions {
   tutorial(): void;
   /** 新建一道作图题目：换白纸并打开条件编辑浮层 */
   problem(): void;
+  /** 打开 /examples 作图样例页（整页导航） */
+  examples(): void;
 }
 
 export interface WelcomeHandle {
@@ -154,6 +156,10 @@ export function mountWelcome(root: HTMLElement, actions: WelcomeActions): Welcom
     showError('');
     hide();
     actions.problem();
+  });
+
+  root.querySelector<HTMLButtonElement>('[data-welcome="examples"]')?.addEventListener('click', () => {
+    actions.examples();
   });
 
   draftButton.addEventListener('click', () => {

@@ -153,6 +153,13 @@
         </div>
         <p class="welcome-note">约 3 分钟，每一步要真的画出图形才放行；随时可从「帮助 › 新手教学」重看。</p>
 
+        <h2>作图样例</h2>
+        <div id="welcome-examples" class="example-grid example-grid-home"></div>
+        <button type="button" class="welcome-clear" data-welcome="examples" title="打开完整的作图样例页面">
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h7v7H4z" /><path d="M13 5h7v7h-7z" /><path d="M4 14h7v5H4z" /><path d="M13 14h7v5h-7z" /></svg>
+          <span>查看全部样例（/examples）</span>
+        </button>
+
         <h2>最近</h2>
         <div id="welcome-recent" class="welcome-recent"></div>
         <button type="button" class="welcome-clear" data-welcome="clear" hidden>
@@ -187,6 +194,24 @@
           <span class="problem-hint">点用大写字母 A、B、C…；圆用小写字母 a、b…；线段写成 AB。</span>
           <button type="button" class="problem-generate" data-problem="generate">生成图形</button>
         </footer>
+      </div>
+    </section>
+    <!-- 作图样例：首页板块与 /examples 路由共用同一份数据，卡片由 src/shell/examples.ts 渲染 -->
+    <section id="examples" class="examples" hidden aria-label="作图样例">
+      <div class="examples-inner">
+        <header class="examples-head">
+          <div>
+            <h1>作图样例</h1>
+            <p class="examples-sub">圆的相切、根轴与坐标法：打开任意一条，在真实画布上拖动验证。</p>
+          </div>
+          <a class="examples-home" href="/">返回首页</a>
+        </header>
+        <div id="examples-grid" class="example-grid"></div>
+        <p class="examples-source">
+          题目与方法参考
+          <a href="https://n.wanwusangzhi.top/circle/raw" target="_blank" rel="noreferrer">n.wanwusangzhi.top/circle/raw</a>；
+          每个样例都是普通文档，可继续拖动、撤销与另存。
+        </p>
       </div>
     </section>
     <script type="module" src="/src/shell/main.ts"></script>

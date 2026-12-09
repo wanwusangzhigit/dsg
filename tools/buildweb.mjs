@@ -117,7 +117,11 @@ await visit('/web/present.html', 'entry');
 
 // 站点根也放一份入口页：Pages 的 `/` 只有存在 index.html 时才不是 404，
 // 而产物里的引用都是绝对路径（/src/...、/web/...），同一份 HTML 在根目录同样有效
-if (entryHtml !== null) await emit('/index.html', entryHtml);
+if (entryHtml !== null) {
+  await emit('/index.html', entryHtml);
+  // /examples 是客户端路由：放一份同内容的入口页，Pages 就能直接命中 /examples（及 /examples/）
+  await emit('/examples/index.html', entryHtml);
+}
 
 /**
  * `web/vendor/` 是运行时才按需加载的资源（KaTeX 的 js / css / 字体）。

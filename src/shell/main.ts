@@ -17,6 +17,7 @@ import { SCENARIOS, type Scenario } from './scenarios';
 import { clearDraft, pushRecent, saveDraft } from './draft_store';
 import { mountWelcome } from './welcome';
 import { mountProblem } from './problem_panel';
+import { mountExamples, renderExampleCards, type ExampleDef } from './examples';
 import { toolOrThrow, TOOL_BY_ID } from '../interaction/tools';
 import type { Tool } from '../interaction/tool';
 
@@ -149,6 +150,24 @@ export function boot(): AppWindow {
     onCancel: () => showWelcome()
   });
 
+  /**
+   * 打开一条作图样例：换纸 → 用公开的 `Page.add` 装配 → 取景。
+   * 样例与「新建文档」产出的东西没有区别，因此接着就能拖点、撤销、另存。
+   */
+  const openExample = (example: ExampleDef): void => {
+    welcome.hide();
+    examples.hide();
+    clearDraft();
+    app.resetPage();
+    app.page.rename(example.title);
+    example.build(app);
+    app.run({ kind: 'view', op: 'zoomFit' });
+    app.refresh();
+    app.render();
+  };
+  const examples = mountExamples(mustGet<HTMLElement>('examples'), openExample);
+  renderExampleCards(mustGet<HTMLElement>('welcome-examples'), { compact: true, onOpen: openExample });
+
   const welcome = mountWelcome(mustGet<HTMLElement>('welcome'), {
     create: () => {
       clearDraft();
@@ -172,6 +191,10 @@ export function boot(): AppWindow {
       clearDraft();
       app.newDocument();
       problem.show();
+    },
+    examples: () => {
+      // 路由页是整页导航：/examples 在静态构建里有一份 index.html（见 tools/buildweb.mjs）
+      window.location.href = '/examples';
     }
   });
   showWelcome = () => welcome.show();
@@ -261,8 +284,12 @@ export function boot(): AppWindow {
   Object.assign(window, { __app: api });
 
   const want = params.get('scenario');
+  const route = window.location.pathname.replace(/\/index\.html$/, '').replace(/\/+$/, '');
+  const onExamples = route === '/examples';
+  // /examples 直接落在样例页；验证脚本按 `scenario=` 进来时仍然直接进画布
+  if (want === null && onExamples) examples.show();
   // 验证脚本按 `scenario=` 进来时直接进画布；普通打开才停在欢迎页（`?welcome=off` 可跳过）
-  if (want === null && params.get('welcome') !== 'off') welcome.show();
+  else if (want === null && params.get('welcome') !== 'off') welcome.show();
   if (want !== null) void api.scenario(want, Number(params.get('step') ?? '0'));
   app.render();
   return api;

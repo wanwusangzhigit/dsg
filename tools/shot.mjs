@@ -2568,7 +2568,7 @@ async function centerOf(cdp, sessionId, selector) {
   const r = await evaluate(
     cdp,
     sessionId,
-    `(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (el === null) return null; const b = el.getBoundingClientRect(); return { x: (b.left + b.right) / 2, y: (b.top + b.bottom) / 2, w: b.width, h: b.height }; })()`
+    `(() => { const el = document.querySelector(${JSON.stringify(selector)}); if (el === null) return null; el.scrollIntoView({ block: 'nearest', inline: 'nearest' }); const b = el.getBoundingClientRect(); return { x: (b.left + b.right) / 2, y: (b.top + b.bottom) / 2, w: b.width, h: b.height }; })()`
   );
   if (r === null) throw new Error(`找不到元素：${selector}`);
   if (r.w === 0 || r.h === 0) throw new Error(`元素在但尺寸为 0，点不到：${selector}`);

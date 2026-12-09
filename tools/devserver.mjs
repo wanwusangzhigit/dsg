@@ -64,6 +64,11 @@ async function handle(req, res) {
   const url = new URL(req.url ?? '/', `http://${HOST}`);
   let pathname = decodeURIComponent(url.pathname);
   if (pathname === '/' || pathname === '') pathname = '/web/index.html';
+  // /examples 是客户端路由：静态构建会把它落成 examples/index.html（见 tools/buildweb.mjs），
+  // 开发服务器没有构建产物，于是直接回入口页，由 main.ts 按 pathname 显示样例页
+  if (pathname === '/examples' || pathname === '/examples/' || pathname === '/examples/index.html') {
+    pathname = '/web/index.html';
+  }
   const file = resolve(ROOT, '.' + normalize(pathname));
   // 越界检查：normalize 之后再比对前缀，`/../etc/passwd` 与绝对路径都进不来
   if (file !== ROOT && !file.startsWith(ROOT + sep)) {
