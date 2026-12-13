@@ -59,7 +59,7 @@ const TOOL_MENU_IDS: readonly MenuId[] = ['tools', 'construct', 'measure', 'tran
  */
 const TOOL_GLYPHS: Record<string, string> = {
   select: '↖',
-  hand: '✋',
+  hand: '✥',
   point: '•',
   segment: '╱',
   ray: '→',
@@ -71,6 +71,27 @@ const TOOL_GLYPHS: Record<string, string> = {
   polygon: '△',
   coord: '#'
 };
+
+/**
+ * 抓手工具用内联 SVG：Unicode 里没有稳定可用的「手形」字形，
+ * ✋ 会落到彩色 emoji 字体、✥ 又可能整格缺字（实测在 CI 的 Linux 字体里是空白）。
+ * 这里画一条与其它图标同粗细的线稿手，颜色仍走 `currentColor`，选中态与其它按钮一起变。
+ */
+const HAND_ICON =
+  '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 13V6.5a1.5 1.5 0 0 1 3 0V12"/><path d="M12 12V5.5a1.5 1.5 0 0 1 3 0V12"/><path d="M15 12V7a1.5 1.5 0 0 1 3 0v5.5"/><path d="M18 12.5V10a1.5 1.5 0 0 1 3 0v4.5a6.5 6.5 0 0 1-6.5 6.5H13a6 6 0 0 1-4.2-1.7L4.4 16.4a1.6 1.6 0 0 1 2.3-2.3L9 16.4"/></svg>';
+const TOOL_SVGS: Readonly<Record<string, string>> = { hand: HAND_ICON };
+
+/** 工具按钮的字形：有 SVG 用 SVG，否则回落到文本字形（保持与其它图标同一套颜色） */
+function paintToolGlyph(el: HTMLElement, id: string, fallback: string): void {
+  const svg = TOOL_SVGS[id];
+  if (svg !== undefined) {
+    el.innerHTML = svg;
+    el.classList.add('tool-svg');
+    return;
+  }
+  el.classList.remove('tool-svg');
+  el.textContent = TOOL_GLYPHS[id] ?? fallback;
+}
 
 /** 浮层与视口边缘留的那一格（布局常量归布局层，禁止事项 4） */
 const POP_EDGE_PX = 8;
@@ -171,7 +192,8 @@ export class Chrome {
         frag.appendChild(this.mergedToolNode(group, byId));
         continue;
       }
-      const b = button(TOOL_GLYPHS[id] ?? item.label.slice(0, 1), 'tool-btn');
+      const b = button('', 'tool-btn');
+      paintToolGlyph(b, id, item.label.slice(0, 1));
       b.dataset['tool'] = id;
       b.setAttribute('aria-label', item.label);
       b.title = item.shortcutHint === undefined ? item.label : `${item.label}（${item.shortcutHint}）`;
@@ -275,7 +297,7 @@ export class Chrome {
     const main = this.mergedBtns.get(group.key);
     if (main === undefined) return;
     const label = byId.get(id)?.label ?? group.label;
-    main.textContent = TOOL_GLYPHS[id] ?? label.slice(0, 1);
+    paintToolGlyph(main, id, label.slice(0, 1));
     main.title = `${group.label}：${label}（左下角箭头换构造方式）`;
     main.setAttribute('aria-label', `${group.label}（当前：${label}）`);
   }

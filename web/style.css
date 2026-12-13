@@ -2332,3 +2332,15 @@ select:focus-visible,
     flex-direction: column;
   }
 }
+
+/* 抓手等没有稳定 Unicode 字形的工具用内联 SVG：线宽/颜色与文本图标对齐 */
+.tool-btn.tool-svg > svg,
+.tool-btn.tool-main.tool-svg > svg {
+  width: 18px;
+  height: 18px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}

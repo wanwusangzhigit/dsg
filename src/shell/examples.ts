@@ -13,8 +13,6 @@ import { compileFunctionSource } from '../core/expression/function';
 import { ObjType } from '../core/objects/types';
 import type { Params } from '../core/objects/params';
 import type { Vec2 } from '../core/geometry/vec2';
-import { PAGE_FLAG } from '../document/map';
-import { GRID_MODE } from '../io/gsb/model';
 import type { App } from './app';
 
 export interface ExampleDef {
@@ -76,11 +74,14 @@ function functionOf(app: App, host: number | null, source: string, xMin: number,
   );
 }
 
-/** 样例统一取景口径：一单位一格、开网格与坐标轴；取景交给调用方（`zoomFit`） */
+/**
+ * 样例统一口径：**不画页面网格与坐标轴**。
+ * 它们是编辑时的辅助线，会在几何图后面铺满整屏；样例要展示的是构造本身。
+ * 这只是显示位，对象与依赖一条不动——拖动圆心，根轴、切线与根心仍按原做法重算。
+ * 「圆是两条函数曲线」那条的轴与网格来自它自己的坐标系对象，因此不受这里影响。
+ */
 function prepare(app: App): void {
-  app.page.setCaliber({ gridSpacing: 1 });
-  app.page.view = { ...app.page.view, gridMode: GRID_MODE.square };
-  app.page.flags = PAGE_FLAG.showGrid | PAGE_FLAG.showAxes;
+  app.page.flags = 0;
 }
 
 /* ------------------------------------------------------------ 四个作图 */
