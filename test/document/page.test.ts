@@ -21,6 +21,7 @@ import { sceneEncodeCtx } from '../../src/io/gsb/link';
 import { Page } from '../../src/document/page';
 import { PAGE_FLAG } from '../../src/document/map';
 import type { ToolIntent } from '../../src/interaction/intents';
+import { EXAMPLES } from '../../src/shell/examples_data';
 
 const free = (x: number, y: number): Params => ({ type: ObjType.FREE_POINT, value: { x, y } });
 const noParams = (type: ObjType): Params => ({ type, value: {} } as Params);
@@ -688,5 +689,43 @@ describe('Page：setIterationDepthSource', () => {
     page.setIterationDepthSource([a, it], p1);
     expect(page.scene.parentsOf(it)).toEqual([a, b, p1]);
     expect(page.scene.parentsOf(a)).toEqual([]);
+  });
+});
+
+describe('作图样例：Soddy 圆是动态构造', () => {
+  it('外心 + 截取切点做出内切圆；拖动圆心后仍与三个等圆相切', () => {
+    const page = newPage();
+    const soddy = EXAMPLES.find((e) => e.id === 'soddy-circle');
+    expect(soddy).toBeDefined();
+    soddy!.build(page);
+
+    const items = page.items();
+    const inner = items.find((i) => i.label === 's');
+    expect(inner).toBeDefined();
+    const given = items.filter((i) => (i.type === ObjType.CIRCLE_CP || i.type === ObjType.CIRCLE_CR) && i.id !== inner!.id);
+    expect(given).toHaveLength(3);
+
+    const circleOf = (id: number) => {
+      const g = page.scene.geometryOf(id);
+      if (g === null || g.kind !== 'circle') throw new Error(`#${id} 不是圆`);
+      return g;
+    };
+    const tangency = (): void => {
+      const s = circleOf(inner!.id);
+      for (const c of given) {
+        const g = circleOf(c.id);
+        expect(Math.hypot(s.center.x - g.center.x, s.center.y - g.center.y)).toBeCloseTo(g.r + s.r, 6);
+      }
+    };
+
+    // 默认等边构型：内 Soddy 圆半径 = R(2√3−3)/3（R = 2）
+    expect(circleOf(inner!.id).r).toBeCloseTo(2 / (3 + 2 * Math.sqrt(3)), 6);
+    tangency();
+
+    // 拖动一个圆心（半径点已隐藏，半径不变），外心、切点、圆都应重算
+    const a = page.items().find((i) => i.label === 'A');
+    expect(a).toBeDefined();
+    page.scene.replaceParams(a!.id, { type: ObjType.FREE_POINT, value: { x: -1, y: -1 } });
+    tangency();
   });
 });

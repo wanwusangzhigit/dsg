@@ -160,7 +160,7 @@ export function boot(): AppWindow {
     clearDraft();
     app.resetPage();
     app.page.rename(example.title);
-    example.build(app);
+    example.build(app.page);
     app.run({ kind: 'view', op: 'zoomFit' });
     app.refresh();
     app.render();
