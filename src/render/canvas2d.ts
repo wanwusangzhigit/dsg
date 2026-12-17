@@ -68,6 +68,8 @@ export interface RenderOptions {
   /** 画布的 CSS 尺寸：`clearRect` 的范围，与 `viewport.size` 同值 */
   readonly widthPx: number;
   readonly heightPx: number;
+  /** 图片解码缓存由外壳注入（render 层不碰 DOM）；不传 = 这一帧跳过图片指令 */
+  readonly imageOf?: (src: string) => unknown | null;
 }
 
 const NO_DASH: readonly number[] = [];
@@ -80,10 +82,10 @@ export function executeDrawOps(ctx: CanvasTarget, ops: readonly DrawOp[], opts: 
   const dpr = Number.isFinite(opts.dpr) && opts.dpr > 0 ? opts.dpr : 1;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, opts.widthPx, opts.heightPx);
-  for (const op of ops) executeOp(ctx, op);
+  for (const op of ops) executeOp(ctx, op, opts);
 }
 
-function executeOp(ctx: CanvasTarget, op: DrawOp): void {
+function executeOp(ctx: CanvasTarget, op: DrawOp, opts: RenderOptions): void {
   switch (op.op) {
     case 'fill': {
       if (op.path.length === 0) return;
@@ -109,6 +111,16 @@ function executeOp(ctx: CanvasTarget, op: DrawOp): void {
     }
     case 'text': {
       drawText(ctx, op.x, op.y, op.align, op.layout, op.colorCss, safeAlpha(op.alpha));
+      return;
+    }
+    case 'image': {
+      const img = opts.imageOf?.(op.src) ?? null;
+      if (img === null) return;
+      // CanvasTarget 刻意不含 drawImage（那是 DOM 的形状），这里按结构化最小接口转一次：
+      // 录制桩在 node 里不会遇到 image 指令，真浏览器里 ctx 天然有这个成员
+      const draw = (ctx as unknown as { drawImage(image: unknown, x: number, y: number, w: number, h: number): void }).drawImage;
+      ctx.globalAlpha = safeAlpha(op.alpha);
+      draw.call(ctx, img, op.x, op.y, op.width, op.height);
       return;
     }
   }

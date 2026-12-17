@@ -247,6 +247,12 @@ export function encodePayload(w: ByteWriter, params: Params, extras: PayloadExtr
       w.u32Sat(v.sampleCount);
       return;
     }
+    case ObjType.SVG_IMAGE: {
+      const v = params.value;
+      w.str(v.svg);
+      w.f64(v.x).f64(v.y).f64(v.width).f64(v.height);
+      return;
+    }
     // 8.4 里 payload 为空的类型：MIDPOINT / PERP_FOOT / 线类 / 平行 / 垂线 / 圆 / 弧(3P) / 多边形与三种内部
     default:
       return;
@@ -469,6 +475,16 @@ export function decodePayload(r: ByteReader, type: ObjType, ctx: DecodeCtx): FRe
       const xMax = r.f64();
       const sampleCount = r.u32();
       const p: Params = { type, value: { source, expr: expr.value, xMin, xMax, sampleCount } };
+      return done(r, p, extras);
+    }
+    case ObjType.SVG_IMAGE: {
+      const svg = r.str();
+      const x = r.f64Or(0);
+      const y = r.f64Or(0);
+      const width = r.f64Or(0);
+      const height = r.f64Or(0);
+      if (r.failed) return faultOf(r)!;
+      const p: Params = { type, value: { svg, x, y, width, height } };
       return done(r, p, extras);
     }
     case ObjType.MIDPOINT:

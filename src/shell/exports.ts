@@ -18,6 +18,7 @@ import { svgOf } from '../render/svg';
 import type { Document } from '../document/document';
 import type { DrawOp } from '../render/display';
 import { desktopBridge } from './desktop';
+import { imageOf } from './images';
 
 /** 一帧的可导出内容：显示列表 + 它的 CSS 尺寸。坐标已经是 CSS 像素，后端不必再认识视口 */
 export interface ExportFrame {
@@ -75,7 +76,7 @@ export async function pngBytesOf(frame: ExportFrame, scale: number): Promise<Uin
   canvas.height = Math.max(1, Math.round(frame.heightPx * s));
   const ctx = canvas.getContext('2d');
   if (ctx === null) throw new Error('拿不到 2D 上下文，PNG 导出没法进行');
-  executeDrawOps(ctx, frame.ops, { dpr: s, widthPx: frame.widthPx, heightPx: frame.heightPx });
+  executeDrawOps(ctx, frame.ops, { dpr: s, widthPx: frame.widthPx, heightPx: frame.heightPx, imageOf });
   const blob = await new Promise<Blob | null>((resolve) => canvas.toBlob(resolve, 'image/png'));
   if (blob === null) throw new Error('浏览器没能编码出 PNG');
   return new Uint8Array(await blob.arrayBuffer());

@@ -680,6 +680,16 @@ const PROBES: readonly Params[] = [
   {
     type: ObjType.FUNCTION,
     value: { source: 'x^2', expr: [{ op: RpnOp.PUSH_PARAM, id: 0xffffffff }, { op: RpnOp.PUSH_NUMBER, value: 2 }, { op: RpnOp.BINOP, id: 4 }], xMin: -3, xMax: 3, sampleCount: 128 }
+  },
+  {
+    type: ObjType.SVG_IMAGE,
+    value: {
+      svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><circle cx="5" cy="5" r="4"/></svg>',
+      x: 1.5,
+      y: -2.5,
+      width: 3,
+      height: 2
+    }
   }
 ];
 

@@ -3083,6 +3083,25 @@ async function checkTutorial(cdp, sessionId) {
   check('帮助 › 新手教学 也能重开教学', true);
   await evaluate(cdp, sessionId, `document.querySelector('#tutorial .tut-close').click()`);
   await waitFor(cdp, sessionId, `document.getElementById('tutorial').hidden === true`);
+
+  // 公开代码 API：/api.js 引入后 insertSvg，图片对象真的进文档且带可保存的 SVG 源
+  const beforeSvg = await evaluate(cdp, sessionId, `__app.app.page.items().length`);
+  const inserted = await evaluate(
+    cdp,
+    sessionId,
+    `(async () => {
+      const mod = await import('/api.js?v=' + Date.now());
+      const id = await mod.insertSvg('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><circle cx="5" cy="5" r="4" fill="none" stroke="#e0533d"/></svg>', { x: 1, y: 2, width: 4 });
+      const g = __app.app.page.scene.geometryOf(id);
+      return { id, kind: g?.kind ?? null, count: __app.app.page.items().length, src: g?.kind === 'image' ? String(g.src).slice(0, 30) : '' };
+    })()`
+  );
+  check(
+    '代码 API：/api.js 的 insertSvg 把 SVG 作为图片对象插入当前页',
+    inserted?.kind === 'image' && inserted.count === beforeSvg + 1 && String(inserted.src).startsWith('data:image/svg+xml'),
+    json(inserted)
+  );
+  await shoot(cdp, sessionId, 'api-svg');
 }
 
 function summarize() {

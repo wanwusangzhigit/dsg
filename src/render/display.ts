@@ -85,6 +85,7 @@ export const LAYER_ORDER = [
   'background',
   'grid',
   'axes',
+  'image',
   'interior',
   'locus',
   'line',
@@ -129,7 +130,9 @@ export type DrawOp =
    * `(x, y)` 是文本框的**上边**与按 `align` 定的**左边界 / 中心 / 右边界**——
    * 与 `ctx.textBaseline='top'` + `ctx.textAlign` 一一对应，后端不需要再算偏移。
    */
-  | { readonly op: 'text'; readonly layer: DrawLayer; readonly x: number; readonly y: number; readonly align: TextAlign; readonly layout: TextLayoutRef; readonly colorCss: string; readonly alpha: number };
+  | { readonly op: 'text'; readonly layer: DrawLayer; readonly x: number; readonly y: number; readonly align: TextAlign; readonly layout: TextLayoutRef; readonly colorCss: string; readonly alpha: number }
+  /** 位图/SVG 图片：`x/y/width/height` 已是 CSS 像素的轴对齐矩形，解码与缓存由 shell/images.ts 管 */
+  | { readonly op: 'image'; readonly layer: DrawLayer; readonly src: string; readonly x: number; readonly y: number; readonly width: number; readonly height: number; readonly alpha: number };
 
 /** STYLE（8.4）在渲染侧的投影。数值字段一律 CSS 像素（裁决 #48） */
 export interface DisplayStyle {
@@ -456,9 +459,20 @@ function emitShape(out: Bucket, ctx: EmitCtx, item: DrawItem, g: Geometry, style
       emitCoord(out, ctx, g);
       return;
     }
+    case 'image': {
+      if (g.src === undefined) return;
+      const xs = g.quad.map((p) => screenOf(ctx.vp, p).x);
+      const ys = g.quad.map((p) => screenOf(ctx.vp, p).y);
+      const x = Math.min(...xs);
+      const y = Math.min(...ys);
+      const width = Math.max(...xs) - x;
+      const height = Math.max(...ys) - y;
+      if (!(width > 0) || !(height > 0) || !Number.isFinite(x) || !Number.isFinite(y)) return;
+      out.add({ op: 'image', layer: 'image', src: g.src, x, y, width, height, alpha });
+      return;
+    }
     default:
-      // image / button 内层：内核当前不产出这两种几何（3.5 的 IMAGE 走 foreign 通道、ACTION_BUTTON 无求值器），
-      // 位图与动画的显示分支等它们的来源真的落地时再加，不留空壳。
+      // button 内层：ACTION_BUTTON 没有求值器，等它的来源真的落地时再加，不留空壳。
       return;
   }
 }
@@ -710,6 +724,11 @@ function labelAnchor(vp: Viewport, g: Geometry): Vec2 | null {
     }
     case 'coord':
       return screenOf(vp, g.origin);
+    case 'image': {
+      const cx = (g.quad[0]!.x + g.quad[1]!.x + g.quad[2]!.x + g.quad[3]!.x) / 4;
+      const cy = (g.quad[0]!.y + g.quad[1]!.y + g.quad[2]!.y + g.quad[3]!.y) / 4;
+      return screenOf(vp, { x: cx, y: cy });
+    }
     default:
       return null;
   }
@@ -812,6 +831,25 @@ function emitHighlight(
     });
     return;
   }
+  if (g.kind === 'image') {
+    const xs = g.quad.map((p) => screenOf(ctx.vp, p).x);
+    const ys = g.quad.map((p) => screenOf(ctx.vp, p).y);
+    const x = Math.min(...xs);
+    const y = Math.min(...ys);
+    const w = Math.max(...xs) - x;
+    const h = Math.max(...ys) - y;
+    out.add({ op: 'stroke', layer, path: rectPath(x, y, w, h), style: { colorCss, widthPx, dash: null, alpha } });
+    if (handles) {
+      for (const p of g.quad) {
+        const s = screenOf(ctx.vp, p);
+        const half = SELECTION_HANDLE_PX;
+        const box = rectPath(s.x - half, s.y - half, 2 * half, 2 * half);
+        out.add({ op: 'fill', layer, path: box, colorCss: UI.canvasBg, alpha: 1 });
+        out.add({ op: 'stroke', layer, path: box, style: { colorCss, widthPx: HAIRLINE_PX, dash: null, alpha: 1 } });
+      }
+    }
+    return;
+  }
   const path = outlinePath(ctx.vp, g, item.style);
   if (path.length > 0) out.add({ op: 'stroke', layer, path, style: { colorCss, widthPx, dash: null, alpha } });
   if (!handles) return;
@@ -844,6 +882,8 @@ function controlPoints(g: Geometry): readonly Vec2[] {
     case 'text':
     case 'button':
       return [g.anchor];
+    case 'image':
+      return g.quad;
     default:
       return [];
   }
@@ -1378,6 +1418,9 @@ export function boundsOf(g: Geometry): WorldBox | null {
       break;
     case 'ink':
       for (const p of g.points) grow(p);
+      break;
+    case 'image':
+      for (const p of g.quad) grow(p);
       break;
     case 'locus':
       for (const curve of g.curves) for (const p of curve) grow(p);

@@ -180,6 +180,20 @@ export interface FunctionParams {
 }
 
 /**
+ * SVG 图片（代码 API 插入）。
+ * `svg` 是原始 SVG 文本（不含 data URL 前缀），`x/y` 是图片中心的世界坐标，
+ * `width/height` 是世界长度。渲染时转成 data URL 交给位图缓存，因此整张图随画布平移缩放，
+ * 也能原样写进 `.gsb`。不引用任何父对象：它是一张独立的图，不参与几何依赖。
+ */
+export interface SvgImageParams {
+  svg: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+/**
  * LOCUS 的 payload（8.4：`sample_count u32` + `t_min f64` + `t_max f64` + `cached_polyline`）。
  * `cached_polyline` 是**缓存口径**，与 TRANSFORM_IMAGE 的 matrix 同类：真值来自采样，
  * 读文件时丢弃并重算即可，因此这里不占字段（追加方案见 ARCHITECTURE.md 第 7.7 节）。
@@ -386,7 +400,8 @@ export type Params =
   | { type: ObjType.TEXT; value: TextParams }
   | { type: ObjType.INK; value: InkParams }
   | { type: ObjType.COORD_SYSTEM; value: CoordParams }
-  | { type: ObjType.FUNCTION; value: FunctionParams };
+  | { type: ObjType.FUNCTION; value: FunctionParams }
+  | { type: ObjType.SVG_IMAGE; value: SvgImageParams };
 
 export type ParamsType = Params['type'];
 

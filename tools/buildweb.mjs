@@ -123,6 +123,10 @@ if (entryHtml !== null) {
   await emit('/examples/index.html', entryHtml);
 }
 
+// 公开代码 API：`/api.js` 只是稳定入口，真正的模块与依赖仍走同一张模块图（带版本号）
+await visit('/src/shell/api.ts', 'entry');
+await emit('/api.js', `export * from '/src/shell/api.js?v=${BUILD_ID}';\n`);
+
 /**
  * `web/vendor/` 是运行时才按需加载的资源（KaTeX 的 js / css / 字体）。
  * 它们不在 HTML 的 src|href 里，模块图也走不到，所以单独整棵复制：

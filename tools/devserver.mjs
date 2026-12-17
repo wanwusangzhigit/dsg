@@ -69,6 +69,8 @@ async function handle(req, res) {
   if (pathname === '/examples' || pathname === '/examples/' || pathname === '/examples/index.html') {
     pathname = '/web/index.html';
   }
+  // 公开代码 API 的稳定地址：源码在 src/shell/api.ts，构建产物里是 /api.js（见 tools/buildweb.mjs）
+  if (pathname === '/api.js') pathname = '/src/shell/api.ts';
   const file = resolve(ROOT, '.' + normalize(pathname));
   // 越界检查：normalize 之后再比对前缀，`/../etc/passwd` 与绝对路径都进不来
   if (file !== ROOT && !file.startsWith(ROOT + sep)) {
