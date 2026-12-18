@@ -262,14 +262,6 @@ const FIXTURES: readonly Fixture[] = [
     make: (k) => void k.add({ type: ObjType.TEXT, value: { text: '直角三角形 \\(a^2+b^2=c^2\\)', anchor: { x: 2, y: 3 } } }, [])
   },
   {
-    type: ObjType.IMAGE,
-    make: (k) =>
-      void k.add(
-        { type: ObjType.IMAGE, value: { src: 'data:image/svg+xml,%3Csvg%2F%3E', center: { x: 2, y: 3 }, width: 4, height: 2 } },
-        []
-      )
-  },
-  {
     type: ObjType.INK,
     make: (k) =>
       void k.add({ type: ObjType.INK, value: { points: [{ x: 0, y: 0 }, { x: 1.5, y: -2 }], color: 0x11223344, width: 0.25 } }, [])
@@ -324,6 +316,23 @@ const FIXTURES: readonly Fixture[] = [
         [host]
       );
     }
+  },
+  {
+    type: ObjType.SVG_IMAGE,
+    make: (k) =>
+      void k.add(
+        {
+          type: ObjType.SVG_IMAGE,
+          value: {
+            svg: '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><rect x="1" y="1" width="8" height="8"/></svg>',
+            x: 1,
+            y: -2,
+            width: 3,
+            height: 2
+          }
+        },
+        []
+      )
   }
 ];
 

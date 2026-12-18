@@ -149,8 +149,9 @@ function opElement(op: DrawOp): string | null {
       return `<text data-op="text" fill="${esc(op.colorCss)}" fill-opacity="${n(clamp01(op.alpha))}" text-anchor="${anchorOf(op.align)}" style="font: ${esc(l.font)}"${deco}>${spans}</text>`;
     }
     case 'image': {
-      if (!(op.w > 0) || !(op.h > 0) || !finite(op.x) || !finite(op.y)) return null;
-      return `<image data-op="image" href="${esc(op.href)}" x="${n(op.x)}" y="${n(op.y)}" width="${n(op.w)}" height="${n(op.h)}" preserveAspectRatio="none" opacity="${n(clamp01(op.alpha))}"/>`;
+      if (![op.x, op.y, op.width, op.height].every(finite) || !(op.width > 0) || !(op.height > 0)) return null;
+      // src 是 data URL：直接内嵌，导出文件不依赖任何外部资源；缩放口径与画布一致（铺满矩形）
+      return `<image data-op="image" x="${n(op.x)}" y="${n(op.y)}" width="${n(op.width)}" height="${n(op.height)}" href="${esc(op.src)}" opacity="${n(clamp01(op.alpha))}" preserveAspectRatio="none"/>`;
     }
   }
 }

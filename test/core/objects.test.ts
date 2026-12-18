@@ -691,4 +691,20 @@ describe('坐标系与函数图像（2.11）', () => {
     expectErr(evaluate(ObjType.FUNCTION, [], fnParams(0, 1, 'x', 0)), 'invalid_input');
     expectErr(evaluate(ObjType.FUNCTION, [], fnParams(0, 1, 'x', 999999)), 'limit_exceeded');
   });
+
+  it('SVG 图片：中心与宽高变成四角，空源 / 非正尺寸拒绝', () => {
+    const params = {
+      type: ObjType.SVG_IMAGE,
+      value: { svg: '<svg xmlns="http://www.w3.org/2000/svg"><circle cx="1" cy="1" r="1"/></svg>', x: 2, y: 3, width: 4, height: 2 }
+    } as const;
+    const g = expectOk(evaluate(ObjType.SVG_IMAGE, [], params));
+    if (g.kind !== 'image') throw new Error(`期望 image，实际 ${g.kind}`);
+    expectVec(g.quad[0]!, P(0, 2));
+    expectVec(g.quad[1]!, P(4, 2));
+    expectVec(g.quad[2]!, P(4, 4));
+    expectVec(g.quad[3]!, P(0, 4));
+    expect(g.src?.startsWith('data:image/svg+xml;charset=utf-8,')).toBe(true);
+    expectErr(evaluate(ObjType.SVG_IMAGE, [], { ...params, value: { ...params.value, svg: '  ' } }), 'invalid_input');
+    expectErr(evaluate(ObjType.SVG_IMAGE, [], { ...params, value: { ...params.value, width: 0 } }), 'invalid_input');
+  });
 });

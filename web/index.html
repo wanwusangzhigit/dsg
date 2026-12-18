@@ -211,8 +211,8 @@
           题目与方法参考
           <a href="https://n.wanwusangzhi.top/circle/raw" target="_blank" rel="noreferrer">n.wanwusangzhi.top/circle/raw</a>；
           每个样例都是普通文档，可继续拖动、撤销与另存。
-          代码里可直接调用 <code>Sketchpad.insertSvg(svg, options)</code> 把 SVG 插入画布；
-          iframe 嵌入时用 <code>postMessage({ type: 'sketchpad:insert-svg', svg })</code>。
+          代码里可直接调用 <code>await sketchpad.insertSvg(svg, options)</code>，
+          或 <code>import { insertSvg } from '/api.js'</code> 把 SVG 作为图片对象插入画布。
         </p>
       </div>
     </section>

@@ -63,7 +63,7 @@ export interface InkGeom {
 export interface ImageGeom {
   readonly kind: 'image';
   readonly quad: [Vec2, Vec2, Vec2, Vec2];
-  /** 位图 / SVG 的地址；渲染层据此解码，内核不碰 DOM */
+  /** 位图 / SVG 的 data URL；渲染层据此解码，内核不碰 DOM */
   readonly src: string;
 }
 

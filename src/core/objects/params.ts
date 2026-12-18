@@ -140,18 +140,6 @@ export interface InkParams {
   width: number;
 }
 
-/**
- * IMAGE 的 payload：一张位图 / SVG 的地址与轴对齐摆放。
- * `src` 用 data URL（SVG 由公开 API 编码）或同源/跨源 URL；宽高是世界单位。
- * 内核只产出一个带 `src` 的四边形，具体解码交给渲染层，于是内核不依赖 DOM/Image。
- */
-export interface ImageParams {
-  src: string;
-  center: Vec2;
-  width: number;
-  height: number;
-}
-
 export interface NoParams {}
 
 /**
@@ -189,6 +177,20 @@ export interface FunctionParams {
   xMax: number;
   /** 采样段数；非正或越过上限是求值失败（与 LOCUS 同一口径） */
   sampleCount: number;
+}
+
+/**
+ * SVG 图片（代码 API 插入）。
+ * `svg` 是原始 SVG 文本（不含 data URL 前缀），`x/y` 是图片中心的世界坐标，
+ * `width/height` 是世界长度。渲染时转成 data URL 交给位图缓存，因此整张图随画布平移缩放，
+ * 也能原样写进 `.gsb`。不引用任何父对象：它是一张独立的图，不参与几何依赖。
+ */
+export interface SvgImageParams {
+  svg: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
 }
 
 /**
@@ -397,9 +399,9 @@ export type Params =
   | { type: ObjType.ITERATION; value: IterationParams }
   | { type: ObjType.TEXT; value: TextParams }
   | { type: ObjType.INK; value: InkParams }
-  | { type: ObjType.IMAGE; value: ImageParams }
   | { type: ObjType.COORD_SYSTEM; value: CoordParams }
-  | { type: ObjType.FUNCTION; value: FunctionParams };
+  | { type: ObjType.FUNCTION; value: FunctionParams }
+  | { type: ObjType.SVG_IMAGE; value: SvgImageParams };
 
 export type ParamsType = Params['type'];
 

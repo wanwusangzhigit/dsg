@@ -823,7 +823,8 @@ const TYPE_LABELS: Partial<Record<ObjType, string>> = {
   [ObjType.CUSTOM_TOOL_INSTANCE]: '自定义工具',
   [ObjType.COORD_SYSTEM]: '坐标系',
   [ObjType.GRID]: '网格',
-  [ObjType.FUNCTION]: '函数图像'
+  [ObjType.FUNCTION]: '函数图像',
+  [ObjType.SVG_IMAGE]: 'SVG 图片'
 };
 
 export function typeLabel(type: ObjType): string {

@@ -69,11 +69,8 @@ export interface RenderOptions {
   /** 画布的 CSS 尺寸：`clearRect` 的范围，与 `viewport.size` 同值 */
   readonly widthPx: number;
   readonly heightPx: number;
-  /**
-   * 图片解析器：给 `image` 指令的 href，返回已解码好的图源；null = 还在加载（这帧先不画）。
-   * 渲染层不碰 DOM/Image，缓存与重绘由外壳负责（与 `CanvasTarget` 同一套「结构化子集」口径）。
-   */
-  readonly image?: (href: string) => unknown | null;
+  /** 图片解码缓存由外壳注入（render 层不碰 DOM）；不传 = 这一帧跳过图片指令 */
+  readonly imageOf?: (src: string) => unknown | null;
 }
 
 const NO_DASH: readonly number[] = [];
@@ -118,10 +115,10 @@ function executeOp(ctx: CanvasTarget, op: DrawOp, opts: RenderOptions): void {
       return;
     }
     case 'image': {
-      const image = opts.image?.(op.href);
-      if (image === null || image === undefined) return;
+      const img = opts.imageOf?.(op.src) ?? null;
+      if (img === null) return;
       ctx.globalAlpha = safeAlpha(op.alpha);
-      ctx.drawImage(image, op.x, op.y, op.w, op.h);
+      ctx.drawImage(img, op.x, op.y, op.width, op.height);
       return;
     }
   }

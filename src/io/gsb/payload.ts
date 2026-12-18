@@ -220,13 +220,6 @@ export function encodePayload(w: ByteWriter, params: Params, extras: PayloadExtr
       w.f64(params.value.anchor.x).f64(params.value.anchor.y);
       return;
     }
-    case ObjType.IMAGE: {
-      const v = params.value;
-      w.str(v.src);
-      w.f64(v.center.x).f64(v.center.y);
-      w.f64(v.width).f64(v.height);
-      return;
-    }
     case ObjType.INK: {
       const v = params.value;
       w.u32(v.points.length);
@@ -252,6 +245,12 @@ export function encodePayload(w: ByteWriter, params: Params, extras: PayloadExtr
       encodeExpr(w, v.expr);
       w.f64(v.xMin).f64(v.xMax);
       w.u32Sat(v.sampleCount);
+      return;
+    }
+    case ObjType.SVG_IMAGE: {
+      const v = params.value;
+      w.str(v.svg);
+      w.f64(v.x).f64(v.y).f64(v.width).f64(v.height);
       return;
     }
     // 8.4 里 payload 为空的类型：MIDPOINT / PERP_FOOT / 线类 / 平行 / 垂线 / 圆 / 弧(3P) / 多边形与三种内部
@@ -433,15 +432,6 @@ export function decodePayload(r: ByteReader, type: ObjType, ctx: DecodeCtx): FRe
       const p: Params = { type, value: { text, anchor } };
       return done(r, p, extras);
     }
-    case ObjType.IMAGE: {
-      const src = r.str();
-      const center = readVec(r);
-      const width = r.f64();
-      const height = r.f64();
-      if (r.failed) return faultOf(r)!;
-      const p: Params = { type, value: { src, center, width, height } };
-      return done(r, p, extras);
-    }
     case ObjType.INK: {
       const len = r.u32();
       if (r.failed) return faultOf(r)!;
@@ -485,6 +475,16 @@ export function decodePayload(r: ByteReader, type: ObjType, ctx: DecodeCtx): FRe
       const xMax = r.f64();
       const sampleCount = r.u32();
       const p: Params = { type, value: { source, expr: expr.value, xMin, xMax, sampleCount } };
+      return done(r, p, extras);
+    }
+    case ObjType.SVG_IMAGE: {
+      const svg = r.str();
+      const x = r.f64Or(0);
+      const y = r.f64Or(0);
+      const width = r.f64Or(0);
+      const height = r.f64Or(0);
+      if (r.failed) return faultOf(r)!;
+      const p: Params = { type, value: { svg, x, y, width, height } };
       return done(r, p, extras);
     }
     case ObjType.MIDPOINT:

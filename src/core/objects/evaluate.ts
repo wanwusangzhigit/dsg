@@ -584,6 +584,34 @@ function coordSystem(ctx: EvalContext): Result<Geometry> {
 }
 
 /**
+ * SVG 图片：payload 里的源文本 + 放置矩形直接变成 ImageGeom。
+ * 转成 data URL 放在几何里而不是渲染层，是为了让画布、SVG 导出与 PNG 重放共用同一个来源；
+ * 真正的解码与缓存由 `shell/images.ts` 负责（求值器保持同步）。
+ */
+function svgImage(ctx: EvalContext): Result<Geometry> {
+  const p = pick(ctx.params, ObjType.SVG_IMAGE);
+  if (!p.ok) return p;
+  const v = p.value;
+  if (v.svg.trim().length === 0) return err('invalid_input', { why: 'svg_image_empty' });
+  if (![v.x, v.y, v.width, v.height].every(Number.isFinite)) return err('numeric', { why: 'svg_image_rect' });
+  if (!(v.width > 0) || !(v.height > 0)) {
+    return err('invalid_input', { why: 'svg_image_size', width: v.width, height: v.height });
+  }
+  const hw = v.width / 2;
+  const hh = v.height / 2;
+  return ok({
+    kind: 'image',
+    quad: [
+      { x: v.x - hw, y: v.y - hh },
+      { x: v.x + hw, y: v.y - hh },
+      { x: v.x + hw, y: v.y + hh },
+      { x: v.x - hw, y: v.y + hh }
+    ],
+    src: `data:image/svg+xml;charset=utf-8,${encodeURIComponent(v.svg)}`
+  });
+}
+
+/**
  * 函数图像 y = f(x)：在 [xMin, xMax] 上等距采样，逐点求值后拼成折线。
  * 采样失败（NaN、定义域外）处断开而不是让整条曲线作废——这与 LOCUS 的「丢掉坏样本」同一口径。
  * 父对象存在时必须是坐标系：函数图像按那个坐标系的单位与原点落进世界坐标；没有父对象时按 1:1 画。
@@ -1312,6 +1340,8 @@ export const EVALUATORS: Partial<Record<ObjType, Evaluator>> = {
 
   [ObjType.FUNCTION]: (ctx) => functionGraph(ctx),
 
+  [ObjType.SVG_IMAGE]: (ctx) => svgImage(ctx),
+
   [ObjType.ITERATION]: (ctx) => iteration(ctx),
 
   // 画布上的文字：内容与锚点都是 payload 的真值，没有 parents
@@ -1323,27 +1353,6 @@ export const EVALUATORS: Partial<Record<ObjType, Evaluator>> = {
   },
 
   // 自由笔迹：payload 原样成为几何。点集为空时没有可画的东西
-  [ObjType.IMAGE]: (ctx) => {
-    const p = pick(ctx.params, ObjType.IMAGE);
-    if (!p.ok) return p;
-    const { src, center, width, height } = p.value;
-    if (src.length === 0) return err('invalid_input', { why: 'image_src_empty' });
-    if (!(width > 0) || !(height > 0) || !Number.isFinite(width) || !Number.isFinite(height)) {
-      return err('invalid_input', { why: 'image_size', width, height });
-    }
-    const hw = width / 2;
-    const hh = height / 2;
-    return ok({
-      kind: 'image',
-      src,
-      quad: [
-        { x: center.x - hw, y: center.y - hh },
-        { x: center.x + hw, y: center.y - hh },
-        { x: center.x + hw, y: center.y + hh },
-        { x: center.x - hw, y: center.y + hh }
-      ] as [Vec2, Vec2, Vec2, Vec2]
-    });
-  },
   [ObjType.INK]: (ctx) => {
     const p = pick(ctx.params, ObjType.INK);
     if (!p.ok) return p;

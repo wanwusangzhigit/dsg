@@ -37,6 +37,7 @@ import { Document } from '../document/document';
 import type { Fragment } from '../document/fragment';
 import type { Page } from '../document/page';
 import { executeDrawOps, makeCanvasMeasurer, type CanvasTarget } from '../render/canvas2d';
+import { imageOf, preloadImage, setImageLoadListener } from './images';
 import {
   buildDisplayList,
   previewItem,
@@ -113,6 +114,46 @@ export interface ShellOptions {
   };
 }
 
+/** 代码 API 插入 SVG 的选项：位置是世界坐标中心，尺寸是世界长度 */
+export interface InsertSvgOptions {
+  x?: number;
+  y?: number;
+  width?: number;
+  height?: number;
+}
+
+/** 补上 `xmlns`：data URL 里的 SVG 没有命名空间时，浏览器会当成非法图片 */
+function normalizeSvgMarkup(svg: string): string {
+  const markup = svg.trim();
+  if (!/^<svg\b/i.test(markup)) throw new Error('insertSvg：需要以 <svg 开头的 SVG 文本');
+  if (/<svg\b[^>]*\sxmlns\s*=/i.test(markup)) return markup;
+  return markup.replace(/<svg\b/i, '<svg xmlns="http://www.w3.org/2000/svg"');
+}
+
+/** 从 viewBox（优先）或 width/height 取内在尺寸；百分比与缺失都退回 100×100 */
+function svgIntrinsicSize(markup: string): { width: number; height: number } {
+  const doc = new DOMParser().parseFromString(markup, 'image/svg+xml');
+  if (doc.querySelector('parsererror') !== null) throw new Error('insertSvg：SVG 解析失败');
+  const root = doc.documentElement;
+  const viewBox = (root.getAttribute('viewBox') ?? '')
+    .trim()
+    .split(/[\s,]+/)
+    .filter((part) => part.length > 0)
+    .map(Number);
+  if (viewBox.length === 4 && viewBox.every(Number.isFinite) && viewBox[2]! > 0 && viewBox[3]! > 0) {
+    return { width: viewBox[2]!, height: viewBox[3]! };
+  }
+  const lengthOf = (name: string): number => {
+    const raw = (root.getAttribute(name) ?? '').trim();
+    if (raw.endsWith('%')) return Number.NaN;
+    const value = Number.parseFloat(raw);
+    return Number.isFinite(value) && value > 0 ? value : Number.NaN;
+  };
+  const width = lengthOf('width');
+  const height = lengthOf('height');
+  return Number.isFinite(width) && Number.isFinite(height) ? { width, height } : { width: 100, height: 100 };
+}
+
 /** 长按（4.3 的「长按等价于右键菜单」）的判定门限：毫秒与允许的手指抖动 */
 const LONG_PRESS_MS = 500;
 const LONG_PRESS_JITTER_PX = 10;
@@ -179,9 +220,6 @@ export class App implements ShellHost {
   private readonly dragAnchor = new DragAnchor();
   private readonly ctx2d: CanvasTarget;
   private readonly text: TextCache;
-  /** IMAGE 对象的解码缓存：href → 已加载的 <img>；加载中/失败的 href 在 loading 里 */
-  private readonly images = new Map<string, HTMLImageElement>();
-  private readonly imageLoading = new Set<string>();
   private frame: readonly DrawOp[] = [];
   /** 最近一次事件的结果：显示列表的预览、光标、状态栏文案全从这里读 */
   private view: ToolResult;
@@ -214,6 +252,8 @@ export class App implements ShellHost {
     if (g === null) throw new Error('拿不到 2D 上下文，这台浏览器的 canvas 不可用');
     this.ctx2d = g;
     this.text = new TextCache(makeCanvasMeasurer(g), window.devicePixelRatio || 1);
+    // 图片解码完成时重画一次：第一帧可能还没拿到位图，回调让画布补上（代码 API 插入的 SVG 也走这条路）
+    setImageLoadListener(() => this.invalidate());
     // 偏好必须在 Chrome 之前就位：菜单右侧的提示文字、面板的宽度都读它
     this.prefs = options.prefs ?? defaultPrefs();
     this.persist = options.persistPrefs ?? (() => undefined);
@@ -844,36 +884,11 @@ export class App implements ShellHost {
       dpr: vp.dpr,
       widthPx: vp.size.width,
       heightPx: vp.size.height,
-      image: (href) => this.imageSource(href)
+      imageOf
     });
     this.inkPainted = inked;
     this.paintInk();
     this.paintStatus();
-  }
-
-  /**
-   * 图片解码缓存。第一帧拿到 null（还没加载），onload 后清掉帧缓存再重画一次：
-   * `render()` 有「显示列表没变就不重画」的短路，图片加载完显示列表本身是同一个，
-   * 不清缓存就永远等不到那张图。
-   */
-  private imageSource(href: string): HTMLImageElement | null {
-    const ready = this.images.get(href);
-    if (ready !== undefined) return ready.complete && ready.naturalWidth > 0 ? ready : null;
-    if (!this.imageLoading.has(href)) {
-      this.imageLoading.add(href);
-      const img = new Image();
-      img.onload = () => {
-        this.imageLoading.delete(href);
-        this.images.set(href, img);
-        this.frame = [];
-        this.render();
-      };
-      img.onerror = () => {
-        this.imageLoading.delete(href);
-      };
-      img.src = href;
-    }
-    return null;
   }
 
   /** 落笔到抬笔之间的预览：世界坐标换算到屏幕后直接画；抬笔即成为文档里的 INK 对象 */
@@ -996,6 +1011,44 @@ export class App implements ShellHost {
   newDocument(): void {
     this.fileName = '未命名';
     this.resetPage();
+  }
+
+  /**
+   * 代码 API：把一段 SVG 作为图片对象插进当前页。
+   *
+   * `x/y` 是图片中心的世界坐标（不传 = 当前视口中心），`width/height` 是世界长度
+   * （只给一边时按 SVG 的 viewBox 保持比例，都不给时宽 4 个世界单位）。
+   * 先解码再落对象，于是第一帧就能画出来；对象本身带 SVG 源文本，随 `.gsb` 保存。
+   */
+  async insertSvg(svg: string, options: InsertSvgOptions = {}): Promise<number> {
+    const markup = normalizeSvgMarkup(svg);
+    const intrinsic = svgIntrinsicSize(markup);
+    let width = options.width;
+    let height = options.height;
+    if (width === undefined && height === undefined) width = 4;
+    if (width === undefined) width = height! * (intrinsic.width / intrinsic.height);
+    if (height === undefined) height = width * (intrinsic.height / intrinsic.width);
+    if (!(Number.isFinite(width) && width > 0) || !(Number.isFinite(height) && height > 0)) {
+      throw new Error('insertSvg：width/height 必须是正数');
+    }
+
+    const vp = this.page.viewport;
+    const middle = screenToWorld(vp, { x: vp.size.width / 2, y: vp.size.height / 2 });
+    const x = options.x ?? middle.x;
+    const y = options.y ?? middle.y;
+    if (!Number.isFinite(x) || !Number.isFinite(y)) throw new Error('insertSvg：x/y 必须是有限数');
+
+    const src = `data:image/svg+xml;charset=utf-8,${encodeURIComponent(markup)}`;
+    if (!(await preloadImage(src))) throw new Error('insertSvg：浏览器无法解码这段 SVG');
+
+    const made = this.page.add({
+      type: ObjType.SVG_IMAGE,
+      value: { svg: markup, x, y, width, height }
+    });
+    if (!made.ok) throw new Error('insertSvg：参数不合法，SVG 图片没有插入');
+    this.refresh();
+    this.render();
+    return made.id;
   }
 
   /** 当前工具 id 写在 root 的 data 上：`Chrome` 要高亮它，而 `ShellHost` 故意不暴露 `ToolMachine` */

@@ -114,6 +114,7 @@ describe('显示列表：图层序（7.2）', () => {
       'background',
       'grid',
       'axes',
+      'image',
       'interior',
       'locus',
       'line',

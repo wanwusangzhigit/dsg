@@ -11,6 +11,7 @@
  */
 
 import { App, type ShellDom } from './app';
+import type { InsertSvgOptions } from './app';
 import { browserStorage, loadPrefs, savePrefs } from './prefs_store';
 import { desktopBridge, type DesktopBridge } from './desktop';
 import { SCENARIOS, type Scenario } from './scenarios';
@@ -18,7 +19,6 @@ import { clearDraft, pushRecent, saveDraft } from './draft_store';
 import { mountWelcome } from './welcome';
 import { mountProblem } from './problem_panel';
 import { mountExamples, renderExampleCards, type ExampleDef } from './examples';
-import { mountPublicApi } from './public_api';
 import { toolOrThrow, TOOL_BY_ID } from '../interaction/tools';
 import type { Tool } from '../interaction/tool';
 
@@ -32,6 +32,8 @@ export interface AppWindow {
   runStep(name: string, n: number): Record<string, unknown>;
   /** 一步到位：装配 + 连跑到 step，并等真正画完 */
   scenario(name: string, step: number): Promise<Record<string, unknown>>;
+  /** 代码 API：插入一段 SVG 图片，返回新对象 id */
+  insertSvg(svg: string, options?: InsertSvgOptions): Promise<number>;
 }
 
 /** 页面上的节点按 id 取齐。名字是 `web/index.html` 与这里的一份契约，改一边必须改另一边 */
@@ -280,10 +282,16 @@ export function boot(): AppWindow {
       for (let i = 1; i <= step; i++) api.runStep(name, i);
       await app.flushed();
       return app.report();
-    }
+    },
+    insertSvg: (svg, options) => app.insertSvg(svg, options)
   };
-  Object.assign(window, { __app: api });
-  mountPublicApi(app);
+  // `__app` 是验收装置；`sketchpad` 是给外部脚本/控制台用的稳定名字，
+  // 只暴露「当前画板 + 插入 SVG」这一小块，不把内部状态整本交出去。
+  const sketchpad = {
+    app,
+    insertSvg: (svg: string, options?: InsertSvgOptions): Promise<number> => app.insertSvg(svg, options)
+  };
+  Object.assign(window, { __app: api, sketchpad });
 
   const want = params.get('scenario');
   const route = window.location.pathname.replace(/\/index\.html$/, '').replace(/\/+$/, '');
