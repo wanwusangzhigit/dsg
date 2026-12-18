@@ -140,6 +140,18 @@ export interface InkParams {
   width: number;
 }
 
+/**
+ * IMAGE 的 payload：一张位图 / SVG 的地址与轴对齐摆放。
+ * `src` 用 data URL（SVG 由公开 API 编码）或同源/跨源 URL；宽高是世界单位。
+ * 内核只产出一个带 `src` 的四边形，具体解码交给渲染层，于是内核不依赖 DOM/Image。
+ */
+export interface ImageParams {
+  src: string;
+  center: Vec2;
+  width: number;
+  height: number;
+}
+
 export interface NoParams {}
 
 /**
@@ -385,6 +397,7 @@ export type Params =
   | { type: ObjType.ITERATION; value: IterationParams }
   | { type: ObjType.TEXT; value: TextParams }
   | { type: ObjType.INK; value: InkParams }
+  | { type: ObjType.IMAGE; value: ImageParams }
   | { type: ObjType.COORD_SYSTEM; value: CoordParams }
   | { type: ObjType.FUNCTION; value: FunctionParams };
 

@@ -49,6 +49,7 @@ export interface CanvasTarget {
   fill(): void;
   stroke(): void;
   fillText(text: string, x: number, y: number): void;
+  drawImage(image: unknown, dx: number, dy: number, dw: number, dh: number): void;
   setLineDash(segments: readonly number[]): void;
   measureText(text: string): TextMetricsLike;
 }
@@ -68,6 +69,11 @@ export interface RenderOptions {
   /** 画布的 CSS 尺寸：`clearRect` 的范围，与 `viewport.size` 同值 */
   readonly widthPx: number;
   readonly heightPx: number;
+  /**
+   * 图片解析器：给 `image` 指令的 href，返回已解码好的图源；null = 还在加载（这帧先不画）。
+   * 渲染层不碰 DOM/Image，缓存与重绘由外壳负责（与 `CanvasTarget` 同一套「结构化子集」口径）。
+   */
+  readonly image?: (href: string) => unknown | null;
 }
 
 const NO_DASH: readonly number[] = [];
@@ -80,10 +86,10 @@ export function executeDrawOps(ctx: CanvasTarget, ops: readonly DrawOp[], opts: 
   const dpr = Number.isFinite(opts.dpr) && opts.dpr > 0 ? opts.dpr : 1;
   ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
   ctx.clearRect(0, 0, opts.widthPx, opts.heightPx);
-  for (const op of ops) executeOp(ctx, op);
+  for (const op of ops) executeOp(ctx, op, opts);
 }
 
-function executeOp(ctx: CanvasTarget, op: DrawOp): void {
+function executeOp(ctx: CanvasTarget, op: DrawOp, opts: RenderOptions): void {
   switch (op.op) {
     case 'fill': {
       if (op.path.length === 0) return;
@@ -109,6 +115,13 @@ function executeOp(ctx: CanvasTarget, op: DrawOp): void {
     }
     case 'text': {
       drawText(ctx, op.x, op.y, op.align, op.layout, op.colorCss, safeAlpha(op.alpha));
+      return;
+    }
+    case 'image': {
+      const image = opts.image?.(op.href);
+      if (image === null || image === undefined) return;
+      ctx.globalAlpha = safeAlpha(op.alpha);
+      ctx.drawImage(image, op.x, op.y, op.w, op.h);
       return;
     }
   }

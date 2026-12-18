@@ -1323,6 +1323,27 @@ export const EVALUATORS: Partial<Record<ObjType, Evaluator>> = {
   },
 
   // 自由笔迹：payload 原样成为几何。点集为空时没有可画的东西
+  [ObjType.IMAGE]: (ctx) => {
+    const p = pick(ctx.params, ObjType.IMAGE);
+    if (!p.ok) return p;
+    const { src, center, width, height } = p.value;
+    if (src.length === 0) return err('invalid_input', { why: 'image_src_empty' });
+    if (!(width > 0) || !(height > 0) || !Number.isFinite(width) || !Number.isFinite(height)) {
+      return err('invalid_input', { why: 'image_size', width, height });
+    }
+    const hw = width / 2;
+    const hh = height / 2;
+    return ok({
+      kind: 'image',
+      src,
+      quad: [
+        { x: center.x - hw, y: center.y - hh },
+        { x: center.x + hw, y: center.y - hh },
+        { x: center.x + hw, y: center.y + hh },
+        { x: center.x - hw, y: center.y + hh }
+      ] as [Vec2, Vec2, Vec2, Vec2]
+    });
+  },
   [ObjType.INK]: (ctx) => {
     const p = pick(ctx.params, ObjType.INK);
     if (!p.ok) return p;

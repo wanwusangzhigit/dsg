@@ -79,6 +79,9 @@ class RecordingCtx implements CanvasTarget {
   fillText(text: string, x: number, y: number): void {
     this.calls.push(['fillText', text, x, y, this.font, this.textAlign, this.textBaseline]);
   }
+  drawImage(image: unknown, dx: number, dy: number, dw: number, dh: number): void {
+    this.calls.push(['drawImage', image, dx, dy, dw, dh]);
+  }
   setLineDash(segments: readonly number[]): void {
     this.calls.push(['setLineDash', [...segments]]);
   }

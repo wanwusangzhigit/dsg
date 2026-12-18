@@ -121,7 +121,7 @@ describe('transformGeometry：逐类映射', () => {
     expectErr(transformGeometry(locus, IDENTITY), 'unsupported');
     const button: Geometry = { kind: 'button', anchor: V(0, 0), label: '播放' };
     expectErr(transformGeometry(button, IDENTITY), 'unsupported');
-    const image: Geometry = { kind: 'image', quad: [V(0, 0), V(1, 0), V(1, 1), V(0, 1)] };
+    const image: Geometry = { kind: 'image', src: 'x', quad: [V(0, 0), V(1, 0), V(1, 1), V(0, 1)] };
     expectErr(transformGeometry(image, IDENTITY), 'unsupported');
   });
 

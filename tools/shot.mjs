@@ -102,6 +102,7 @@ async function main() {
     await checkTutorial(cdp, sessionId);
     await checkWelcomeDraft(cdp, sessionId);
     await checkProblemTangent(cdp, sessionId);
+    await verifyExamples(cdp, sessionId);
 
     // 页面报错必须浮出来：白屏也能截出一张全黑的图，只比对像素是查不出「模块根本没跑起来」的
     const consoleErrors = await evaluate(cdp, sessionId, 'window.__errors ?? []').catch(() => []);
@@ -3083,6 +3084,94 @@ async function checkTutorial(cdp, sessionId) {
   check('帮助 › 新手教学 也能重开教学', true);
   await evaluate(cdp, sessionId, `document.querySelector('#tutorial .tut-close').click()`);
   await waitFor(cdp, sessionId, `document.getElementById('tutorial').hidden === true`);
+}
+
+/**
+ * /examples 的真实拖动验收：Soddy 圆不是画死的，拖 A 之后内切圆必须跟着重算。
+ * 这里用 CDP 的真实鼠标事件（不是 page 内合成的 PointerEvent），走的是用户同一路径。
+ */
+async function verifyExamples(cdp, sessionId) {
+  await navigate(cdp, sessionId, `${BASE}/examples`);
+  await waitFor(cdp, sessionId, `document.getElementById('examples').hidden === false`);
+  await clickSel(cdp, sessionId, `#examples [data-example="soddy-circle"]`);
+  await waitFor(cdp, sessionId, `__app.app.page.items().some((i) => i.label === 's')`);
+
+  const read = () =>
+    evaluate(
+      cdp,
+      sessionId,
+      `(() => {
+        const p = __app.app.page;
+        const vp = p.viewport;
+        const rect = document.querySelector('#board').getBoundingClientRect();
+        const a = p.items().find((i) => i.label === 'A');
+        const g = p.scene.geometryOf(a.id);
+        const inner = p.items().find((i) => i.label === 's');
+        const s = p.scene.geometryOf(inner.id);
+        const circles = p.items().filter((i) => i.id !== inner.id && i.geometry !== null && i.geometry.kind === 'circle');
+        const residual = circles.map((i) => {
+          const c = i.geometry;
+          return Math.abs(Math.hypot(s.center.x - c.center.x, s.center.y - c.center.y) - (c.r + s.r));
+        });
+        return {
+          sx: rect.left + (g.p.x - vp.origin.x) * vp.scale,
+          sy: rect.top - (g.p.y - vp.origin.y) * vp.scale,
+          cx: s.center.x,
+          cy: s.center.y,
+          r: s.r,
+          residual
+        };
+      })()`
+    );
+
+  const before = await read();
+  const x = Math.round(before.sx);
+  const y = Math.round(before.sy);
+  const target = { x: x + 42, y: y + 26 };
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseMoved', x, y, buttons: 0 }, sessionId);
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mousePressed', x, y, button: 'left', clickCount: 1, buttons: 1 }, sessionId);
+  for (let i = 1; i <= 6; i++) {
+    await cdp.send(
+      'Input.dispatchMouseEvent',
+      { type: 'mouseMoved', x: Math.round(x + ((target.x - x) * i) / 6), y: Math.round(y + ((target.y - y) * i) / 6), button: 'left', buttons: 1 },
+      sessionId
+    );
+  }
+  await cdp.send('Input.dispatchMouseEvent', { type: 'mouseReleased', x: target.x, y: target.y, button: 'left', clickCount: 1, buttons: 0 }, sessionId);
+  await settle(cdp, sessionId);
+  const after = await read();
+
+  check(
+    '拖动 Soddy 样例的圆心 A 后，内切圆 s 的外心与半径真的重算',
+    Math.hypot(after.cx - before.cx, after.cy - before.cy) > 0.1,
+    json({ before: { cx: before.cx, cy: before.cy, r: before.r }, after: { cx: after.cx, cy: after.cy, r: after.r } })
+  );
+  check(
+    '拖动后 Soddy 圆仍与三个等圆相切（残差 < 1e-6）',
+    after.residual.length === 3 && after.residual.every((d) => d < 1e-6),
+    json({ before: before.residual, after: after.residual })
+  );
+  const errs = await evaluate(cdp, sessionId, 'window.__errors ?? []');
+  check('样例页拖动过程中没有未捕获错误', errs.length === 0, json(errs));
+  await shoot(cdp, sessionId, 'examples-soddy-drag');
+
+  // 代码 API：引入本站脚本的页面可以直接插入 SVG；对象进入文档，而不是浮在画布上的 DOM
+  const inserted = await evaluate(
+    cdp,
+    sessionId,
+    `(() => {
+      const id = Sketchpad.insertSvg('<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 50"><rect width="100" height="50" fill="#4a90d9"/></svg>', { x: 0, y: 0, width: 4 });
+      const g = __app.app.page.scene.geometryOf(id);
+      return { id, kind: g && g.kind, src: g && g.src, width: g && g.quad[2].x - g.quad[0].x };
+    })()`
+  );
+  check(
+    'Sketchpad.insertSvg 插入的是带 src 的 IMAGE 文档对象',
+    inserted.kind === 'image' && String(inserted.src).startsWith('data:image/svg+xml') && Math.abs(inserted.width - 4) < 1e-9,
+    json(inserted)
+  );
+  await sleep(320);
+  await shoot(cdp, sessionId, 'examples-svg-api');
 }
 
 function summarize() {

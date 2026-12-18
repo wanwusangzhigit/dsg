@@ -729,3 +729,34 @@ describe('作图样例：Soddy 圆是动态构造', () => {
     tangency();
   });
 });
+
+describe('作图样例都能装配成有效对象', () => {
+  for (const example of EXAMPLES) {
+    it(example.title, () => {
+      const page = newPage();
+      example.build(page);
+      const invalid = page.items().filter((i) => i.geometry === null);
+      expect(invalid.map((i) => i.id)).toEqual([]);
+    });
+  }
+});
+
+describe('IMAGE：内核只产出一个带 src 的四边形', () => {
+  it('按中心与宽高摆正，src 原样带进几何', () => {
+    const page = newPage();
+    const made = page.add({
+      type: ObjType.IMAGE,
+      value: { src: 'data:image/svg+xml,%3Csvg%2F%3E', center: { x: 1, y: 2 }, width: 4, height: 2 }
+    });
+    expect(made.ok).toBe(true);
+    const g = page.scene.geometryOf(made.id);
+    if (g === null || g.kind !== 'image') throw new Error('IMAGE 没有产出 image 几何');
+    expect(g.src).toBe('data:image/svg+xml,%3Csvg%2F%3E');
+    expect(g.quad).toEqual([
+      { x: -1, y: 1 },
+      { x: 3, y: 1 },
+      { x: 3, y: 3 },
+      { x: -1, y: 3 }
+    ]);
+  });
+});

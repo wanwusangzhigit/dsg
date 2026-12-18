@@ -2344,3 +2344,26 @@ select:focus-visible,
   stroke-linecap: round;
   stroke-linejoin: round;
 }
+
+/* 完整样例卡片里的「做法」步骤：只列构造顺序，不重复描述 */
+.example-steps {
+  margin: 4px 0 2px;
+  padding-left: 18px;
+  color: #98a2b0;
+  font-size: 12px;
+  line-height: 1.65;
+}
+
+.example-steps li::marker {
+  color: #6f7c8c;
+}
+
+.examples-source code {
+  padding: 1px 5px;
+  color: #c9d6e4;
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 11px;
+  background: #222831;
+  border: 1px solid #333b45;
+  border-radius: 4px;
+}

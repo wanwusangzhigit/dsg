@@ -179,6 +179,9 @@ export class App implements ShellHost {
   private readonly dragAnchor = new DragAnchor();
   private readonly ctx2d: CanvasTarget;
   private readonly text: TextCache;
+  /** IMAGE 对象的解码缓存：href → 已加载的 <img>；加载中/失败的 href 在 loading 里 */
+  private readonly images = new Map<string, HTMLImageElement>();
+  private readonly imageLoading = new Set<string>();
   private frame: readonly DrawOp[] = [];
   /** 最近一次事件的结果：显示列表的预览、光标、状态栏文案全从这里读 */
   private view: ToolResult;
@@ -837,10 +840,40 @@ export class App implements ShellHost {
     }
     this.frame = ops;
     const vp = this.page.viewport;
-    executeDrawOps(this.ctx2d, ops, { dpr: vp.dpr, widthPx: vp.size.width, heightPx: vp.size.height });
+    executeDrawOps(this.ctx2d, ops, {
+      dpr: vp.dpr,
+      widthPx: vp.size.width,
+      heightPx: vp.size.height,
+      image: (href) => this.imageSource(href)
+    });
     this.inkPainted = inked;
     this.paintInk();
     this.paintStatus();
+  }
+
+  /**
+   * 图片解码缓存。第一帧拿到 null（还没加载），onload 后清掉帧缓存再重画一次：
+   * `render()` 有「显示列表没变就不重画」的短路，图片加载完显示列表本身是同一个，
+   * 不清缓存就永远等不到那张图。
+   */
+  private imageSource(href: string): HTMLImageElement | null {
+    const ready = this.images.get(href);
+    if (ready !== undefined) return ready.complete && ready.naturalWidth > 0 ? ready : null;
+    if (!this.imageLoading.has(href)) {
+      this.imageLoading.add(href);
+      const img = new Image();
+      img.onload = () => {
+        this.imageLoading.delete(href);
+        this.images.set(href, img);
+        this.frame = [];
+        this.render();
+      };
+      img.onerror = () => {
+        this.imageLoading.delete(href);
+      };
+      img.src = href;
+    }
+    return null;
   }
 
   /** 落笔到抬笔之间的预览：世界坐标换算到屏幕后直接画；抬笔即成为文档里的 INK 对象 */

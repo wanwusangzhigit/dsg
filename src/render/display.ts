@@ -129,7 +129,9 @@ export type DrawOp =
    * `(x, y)` 是文本框的**上边**与按 `align` 定的**左边界 / 中心 / 右边界**——
    * 与 `ctx.textBaseline='top'` + `ctx.textAlign` 一一对应，后端不需要再算偏移。
    */
-  | { readonly op: 'text'; readonly layer: DrawLayer; readonly x: number; readonly y: number; readonly align: TextAlign; readonly layout: TextLayoutRef; readonly colorCss: string; readonly alpha: number };
+  | { readonly op: 'text'; readonly layer: DrawLayer; readonly x: number; readonly y: number; readonly align: TextAlign; readonly layout: TextLayoutRef; readonly colorCss: string; readonly alpha: number }
+  /** 位图 / SVG：`href` 交给后端解码；坐标已经是屏幕像素的轴对齐矩形 */
+  | { readonly op: 'image'; readonly layer: DrawLayer; readonly href: string; readonly x: number; readonly y: number; readonly w: number; readonly h: number; readonly alpha: number };
 
 /** STYLE（8.4）在渲染侧的投影。数值字段一律 CSS 像素（裁决 #48） */
 export interface DisplayStyle {
@@ -407,6 +409,18 @@ function emitShape(out: Bucket, ctx: EmitCtx, item: DrawItem, g: Geometry, style
   switch (g.kind) {
     case 'point': {
       emitPointGlyph(out, vp, g, style, alpha);
+      return;
+    }
+    case 'image': {
+      if (g.src.length === 0) return;
+      const a = screenOf(vp, g.quad[0]);
+      const b = screenOf(vp, g.quad[2]);
+      const x = Math.min(a.x, b.x);
+      const y = Math.min(a.y, b.y);
+      const w = Math.abs(b.x - a.x);
+      const h = Math.abs(b.y - a.y);
+      if (!(w > 0) || !(h > 0)) return;
+      out.add({ op: 'image', layer: 'interior', href: g.src, x, y, w, h, alpha });
       return;
     }
     case 'ink': {
@@ -710,6 +724,11 @@ function labelAnchor(vp: Viewport, g: Geometry): Vec2 | null {
     }
     case 'coord':
       return screenOf(vp, g.origin);
+    case 'image': {
+      const a = g.quad[0];
+      const c = g.quad[2];
+      return screenOf(vp, { x: (a.x + c.x) / 2, y: (a.y + c.y) / 2 });
+    }
     default:
       return null;
   }
@@ -844,6 +863,8 @@ function controlPoints(g: Geometry): readonly Vec2[] {
     case 'text':
     case 'button':
       return [g.anchor];
+    case 'image':
+      return g.quad;
     default:
       return [];
   }
@@ -1378,6 +1399,9 @@ export function boundsOf(g: Geometry): WorldBox | null {
       break;
     case 'ink':
       for (const p of g.points) grow(p);
+      break;
+    case 'image':
+      for (const p of g.quad) grow(p);
       break;
     case 'locus':
       for (const curve of g.curves) for (const p of curve) grow(p);

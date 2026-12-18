@@ -672,6 +672,7 @@ const PROBES: readonly Params[] = [
   noParams(ObjType.SECTOR_INTERIOR),
   noParams(ObjType.BOW_INTERIOR),
   { type: ObjType.TEXT, value: { text: '直角三角形 \\(a^2+b^2=c^2\\)', anchor } },
+  { type: ObjType.IMAGE, value: { src: 'data:image/svg+xml,%3Csvg%2F%3E', center: anchor, width: 4, height: 2 } },
   { type: ObjType.INK, value: { points: [{ x: 1, y: 2 }, { x: 3, y: 4 }], color: 0x11223344, width: 0.25 } },
   {
     type: ObjType.COORD_SYSTEM,

@@ -63,6 +63,8 @@ export interface InkGeom {
 export interface ImageGeom {
   readonly kind: 'image';
   readonly quad: [Vec2, Vec2, Vec2, Vec2];
+  /** 位图 / SVG 的地址；渲染层据此解码，内核不碰 DOM */
+  readonly src: string;
 }
 
 /**
@@ -200,7 +202,7 @@ export function geometryEquals(x: Geometry | null, y: Geometry | null): boolean 
     }
     case 'image': {
       const o = y as ImageGeom;
-      return x.quad.every((p, i) => p.x === o.quad[i]!.x && p.y === o.quad[i]!.y);
+      return x.src === o.src && x.quad.every((p, i) => p.x === o.quad[i]!.x && p.y === o.quad[i]!.y);
     }
     case 'text': {
       const o = y as TextGeom;

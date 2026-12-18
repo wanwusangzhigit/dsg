@@ -18,6 +18,7 @@ import { clearDraft, pushRecent, saveDraft } from './draft_store';
 import { mountWelcome } from './welcome';
 import { mountProblem } from './problem_panel';
 import { mountExamples, renderExampleCards, type ExampleDef } from './examples';
+import { mountPublicApi } from './public_api';
 import { toolOrThrow, TOOL_BY_ID } from '../interaction/tools';
 import type { Tool } from '../interaction/tool';
 
@@ -282,6 +283,7 @@ export function boot(): AppWindow {
     }
   };
   Object.assign(window, { __app: api });
+  mountPublicApi(app);
 
   const want = params.get('scenario');
   const route = window.location.pathname.replace(/\/index\.html$/, '').replace(/\/+$/, '');

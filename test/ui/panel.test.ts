@@ -44,7 +44,7 @@ const GEOMS: Record<string, Geometry> = {
   arc: { kind: 'arc', center: { x: 0, y: 0 }, r: 2, a0: 0, a1: 1 },
   polygon: { kind: 'polygon', pts: [{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 0, y: 1 }], closed: true },
   text: { kind: 'text', anchor: { x: 0, y: 0 }, text: '你好' },
-  image: { kind: 'image', quad: [{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 1, y: 1 }, { x: 0, y: 1 }] },
+  image: { kind: 'image', src: 'data:image/svg+xml,<svg/>', quad: [{ x: 0, y: 0 }, { x: 1, y: 0 }, { x: 1, y: 1 }, { x: 0, y: 1 }] },
   locus: { kind: 'locus', curves: [[{ x: 0, y: 0 }, { x: 1, y: 1 }]] },
   iteration: { kind: 'iteration', levels: [[]] },
   measure: { kind: 'measure', values: [3.5], text: '3.50', anchor: { x: 0, y: 0 } },

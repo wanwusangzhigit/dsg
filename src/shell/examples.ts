@@ -25,6 +25,7 @@ function card(example: ExampleDef, opts: CardOptions): HTMLElement {
       <span class="example-tag">${example.tag}</span>
       <span class="example-title">${example.title}</span>
       ${opts.compact ? '' : `<span class="example-blurb">${example.blurb}</span>`}
+      ${opts.compact ? '' : `<ol class="example-steps">${example.steps.map((s) => `<li>${s}</li>`).join('')}</ol>`}
       <span class="example-open">打开这个作图 →</span>
     </span>`;
   button.addEventListener('click', () => opts.onOpen(example));

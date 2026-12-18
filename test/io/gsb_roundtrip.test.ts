@@ -262,6 +262,14 @@ const FIXTURES: readonly Fixture[] = [
     make: (k) => void k.add({ type: ObjType.TEXT, value: { text: '直角三角形 \\(a^2+b^2=c^2\\)', anchor: { x: 2, y: 3 } } }, [])
   },
   {
+    type: ObjType.IMAGE,
+    make: (k) =>
+      void k.add(
+        { type: ObjType.IMAGE, value: { src: 'data:image/svg+xml,%3Csvg%2F%3E', center: { x: 2, y: 3 }, width: 4, height: 2 } },
+        []
+      )
+  },
+  {
     type: ObjType.INK,
     make: (k) =>
       void k.add({ type: ObjType.INK, value: { points: [{ x: 0, y: 0 }, { x: 1.5, y: -2 }], color: 0x11223344, width: 0.25 } }, [])

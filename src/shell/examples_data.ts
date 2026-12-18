@@ -21,6 +21,8 @@ export interface ExampleDef {
   readonly title: string;
   readonly tag: string;
   readonly blurb: string;
+  /** 做法：样例页完整卡片里按顺序列出，说明每一步用了哪个构造 */
+  readonly steps: readonly string[];
   /** 卡片缩略图（静态 SVG 片段，只用 currentColor 描边） */
   readonly thumb: string;
   build(page: Page): void;
@@ -31,6 +33,8 @@ const freePoint = (x: number, y: number): Params => ({ type: ObjType.FREE_POINT,
 const bare = (type: ObjType): Params => ({ type, value: {} } as Params);
 const intersectParams = (branch: number): Params => ({ type: ObjType.INTERSECTION, value: { branch } } as Params);
 const commonTangentParams = (branch: number): Params => ({ type: ObjType.COMMON_TANGENT, value: { branch } } as Params);
+const tangentParams = (branch: number): Params => ({ type: ObjType.TANGENT_LINE, value: { branch } } as Params);
+const onPathParams = (t: number): Params => ({ type: ObjType.POINT_ON_PATH, value: { t } } as Params);
 
 /** 装配失败（参数非法）在样例里是代码错误：直接抛，不要留一个半成品页面 */
 function must(made: { id: number; ok: boolean }): number {
@@ -203,12 +207,57 @@ function buildCircleAsFunction(page: Page): void {
   functionOf(page, coord, '-sqrt(4 - x^2)', -2, 2);
 }
 
+/**
+ * 过圆外一点作两条切线：切线用 TANGENT_LINE，两个切点是切线与圆的交点。
+ * 拖动 P 或圆，切线分支与切点都会重算。
+ */
+function buildTangentsFromPoint(page: Page): void {
+  prepare(page);
+  const c = circle(page, 0, 0, 2.4);
+  const p = point(page, 6, 1.6);
+  for (const branch of [0, 1]) {
+    const line = must(page.add(tangentParams(branch), [p, c]));
+    intersection(page, line, c, 0);
+  }
+}
+
+/**
+ * 圆与直线相切：直线上取一点 T，过 T 作垂线，在垂线上截取半径 r 得圆心 O，
+ * 以 O 为心、过 T 作圆。T 沿直线滑动时，圆始终在 T 处与直线相切。
+ */
+function buildCircleTangentToLine(page: Page): void {
+  prepare(page);
+  const a = point(page, -5, -1.5);
+  const b = point(page, 5, -1.5);
+  const line = must(page.add(bare(ObjType.LINE), [a, b]));
+  const t = must(page.add(onPathParams(0.55), [line]));
+  const perp = must(page.add(bare(ObjType.PERPENDICULAR), [t, line]));
+  const q = must(page.add(onPathParams(0.9), [perp]));
+  const ray = must(page.add(bare(ObjType.RAY), [t, q]));
+
+  // 半径 r = 2：一条独立的定长线段当「尺子」，连同端点一起隐藏
+  const from = point(page, -1, 2);
+  const to = point(page, 1, 2);
+  for (const id of [from, to]) page.setLabel(id, '');
+  const ruler = must(page.add(bare(ObjType.SEGMENT), [from, to]));
+  const o = must(page.add(bare(ObjType.CUT_POINT), [ray, ruler]));
+  const c = must(page.add(bare(ObjType.CIRCLE_CP), [o, t]));
+  page.setLabel(c, 'c');
+
+  // 辅助物：垂线、射线、尺子及其端点、圆心 O 都不画；T 与直线保留
+  page.setVisible([perp], false);
+  page.setVisible([q, ray], false);
+  page.setVisible([ruler, from, to], false);
+  page.setVisible([o], false);
+}
+
 export const EXAMPLES: readonly ExampleDef[] = [
   {
     id: 'radical-center',
     title: '三圆根心',
     tag: '根轴 · 共点',
     blurb: '三个两两相交的圆，三条根轴（公共弦）必交于一点。拖动圆心或半径点，交点仍然重合。',
+    steps: ['画三个两两相交的圆', '取每对圆的两个交点，连成公共弦（根轴）', '三条根轴交于同一点：根心'],
     thumb:
       '<svg viewBox="0 0 120 80" aria-hidden="true"><circle cx="42" cy="46" r="24"/><circle cx="74" cy="46" r="19"/><circle cx="58" cy="28" r="20"/><path d="M22 64 92 30"/><path d="M28 22 90 58"/><path d="M40 12 78 70"/></svg>',
     build: buildRadicalCenter
@@ -218,6 +267,7 @@ export const EXAMPLES: readonly ExampleDef[] = [
     title: '两圆四公切线',
     tag: '公切线 · 相切',
     blurb: '两分离圆的两条外公切线与两条内公切线。文中“两相切圆的根轴就是过切点的公切线”的直观图。',
+    steps: ['画两个外离的圆', '作两条外公切线（branch 0/1）', '作两条内公切线（branch 2/3）'],
     thumb:
       '<svg viewBox="0 0 120 80" aria-hidden="true"><circle cx="35" cy="44" r="17"/><circle cx="87" cy="38" r="11"/><path d="M8 31 108 22"/><path d="M10 63 106 52"/><path d="M20 16 104 60"/><path d="M22 72 102 18"/></svg>',
     build: buildCommonTangents
@@ -227,6 +277,7 @@ export const EXAMPLES: readonly ExampleDef[] = [
     title: '三圆的内 Soddy 圆',
     tag: '阿波罗尼斯 · 动态外心',
     blurb: '三个等圆两两外切：圆心到三个圆心的外心距离减去 R，就是内切圆半径。拖动 A/B/C，外心、切点与圆一起重算。',
+    steps: ['画三个等圆（共用一个半径参数 R）并两两外切', '作三个圆心的外心 O', '在射线 A→O 上从 A 截取长度 R，得切点 T', '以 O 为心、过 T 作圆'],
     thumb:
       '<svg viewBox="0 0 120 80" aria-hidden="true"><circle cx="42" cy="50" r="19"/><circle cx="78" cy="50" r="19"/><circle cx="60" cy="20" r="19"/><circle cx="60" cy="40" r="3.4"/></svg>',
     build: buildSoddy
@@ -236,8 +287,29 @@ export const EXAMPLES: readonly ExampleDef[] = [
     title: '圆是两条函数曲线',
     tag: '坐标系 · 函数图像',
     blurb: 'x²+y²=4 拆成 y = ±√(4−x²)，在新的坐标系对象里绘制；移动或缩放坐标系，圆整体跟着走。',
+    steps: ['插入一组坐标系对象', '作函数 y = √(4−x²)', '作函数 y = −√(4−x²)', '两条曲线合起来就是圆 x²+y²=4'],
     thumb:
       '<svg viewBox="0 0 120 80" aria-hidden="true"><path d="M8 40h104M60 6v68"/><path d="M35 40a25 25 0 0 1 50 0"/><path d="M35 40a25 25 0 0 0 50 0"/></svg>',
     build: buildCircleAsFunction
+  },
+  {
+    id: 'tangents-from-point',
+    title: '过圆外一点作切线',
+    tag: '切线 · 两解',
+    blurb: '从圆外一点 P 向圆作两条切线，切点由切线分支决定。拖动 P 或圆，两条切线始终与圆相切。',
+    steps: ['画圆与圆外一点 P', '过 P 作圆的两条切线（branch 0/1）', '切线与圆的交点就是切点'],
+    thumb:
+      '<svg viewBox="0 0 120 80" aria-hidden="true"><circle cx="45" cy="43" r="20"/><path d="M100 27 26 33"/><path d="M100 27 37 60"/><circle cx="100" cy="27" r="2.5"/><circle cx="26" cy="33" r="1.8"/><circle cx="37" cy="60" r="1.8"/></svg>',
+    build: buildTangentsFromPoint
+  },
+  {
+    id: 'circle-tangent-line',
+    title: '圆与直线相切',
+    tag: '相切 · 截取半径',
+    blurb: '直线上取切点 T，过 T 作垂线并截取半径 r 得圆心 O。沿直线拖动 T，圆始终在 T 处与直线相切。',
+    steps: ['画一条直线，在线上取一点 T', '过 T 作直线的垂线', '在垂线上截取半径 r，得到圆心 O', '以 O 为心、过 T 作圆'],
+    thumb:
+      '<svg viewBox="0 0 120 80" aria-hidden="true"><path d="M8 60h104"/><circle cx="60" cy="31" r="29"/><circle cx="60" cy="60" r="2.5"/><path d="M60 60V22" stroke-dasharray="3 3"/></svg>',
+    build: buildCircleTangentToLine
   }
 ];

@@ -148,6 +148,10 @@ function opElement(op: DrawOp): string | null {
       const deco = l.underline ? ' text-decoration="underline"' : '';
       return `<text data-op="text" fill="${esc(op.colorCss)}" fill-opacity="${n(clamp01(op.alpha))}" text-anchor="${anchorOf(op.align)}" style="font: ${esc(l.font)}"${deco}>${spans}</text>`;
     }
+    case 'image': {
+      if (!(op.w > 0) || !(op.h > 0) || !finite(op.x) || !finite(op.y)) return null;
+      return `<image data-op="image" href="${esc(op.href)}" x="${n(op.x)}" y="${n(op.y)}" width="${n(op.w)}" height="${n(op.h)}" preserveAspectRatio="none" opacity="${n(clamp01(op.alpha))}"/>`;
+    }
   }
 }
 

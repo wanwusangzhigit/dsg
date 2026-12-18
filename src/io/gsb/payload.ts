@@ -220,6 +220,13 @@ export function encodePayload(w: ByteWriter, params: Params, extras: PayloadExtr
       w.f64(params.value.anchor.x).f64(params.value.anchor.y);
       return;
     }
+    case ObjType.IMAGE: {
+      const v = params.value;
+      w.str(v.src);
+      w.f64(v.center.x).f64(v.center.y);
+      w.f64(v.width).f64(v.height);
+      return;
+    }
     case ObjType.INK: {
       const v = params.value;
       w.u32(v.points.length);
@@ -424,6 +431,15 @@ export function decodePayload(r: ByteReader, type: ObjType, ctx: DecodeCtx): FRe
       const anchor = readVec(r);
       if (r.failed) return faultOf(r)!;
       const p: Params = { type, value: { text, anchor } };
+      return done(r, p, extras);
+    }
+    case ObjType.IMAGE: {
+      const src = r.str();
+      const center = readVec(r);
+      const width = r.f64();
+      const height = r.f64();
+      if (r.failed) return faultOf(r)!;
+      const p: Params = { type, value: { src, center, width, height } };
       return done(r, p, extras);
     }
     case ObjType.INK: {
