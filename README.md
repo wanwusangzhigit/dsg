@@ -1,37 +1,84 @@
 # 几何画板（重制版）
 
-一个在浏览器里运行的动态几何环境：点、线、圆都是可拖动的真实构造，拖动任意自由点，依赖它的图形会实时重算。项目同时提供 Node 侧的 `.dsg` 渲染出口，可把同一份文档导出为 SVG / PNG。
+[![CI](https://github.com/wanwusangzhigit/dsg/actions/workflows/ci.yml/badge.svg)](https://github.com/wanwusangzhigit/dsg/actions/workflows/ci.yml)
+[![Node](https://img.shields.io/badge/node-%E2%89%A520-informational)](https://nodejs.org)
+[![在线体验](https://img.shields.io/badge/demo-dsg--pro.pages.dev-4a90d9)](https://dsg-pro.pages.dev)
 
-## 功能概览
+一个在浏览器里运行的动态几何环境：点、线、圆都是**可拖动的真实构造**，拖动任意自由点，依赖它的图形会实时重算。同一份文档也能在 Node 侧渲染为 SVG / PNG，并打包成 Electron 桌面应用。
 
-- **动态几何**：自由点、线段、射线、直线、圆、圆弧、多边形、交点、中点、垂足、切线、极线、根轴等构造对象。
-- **真实拖动**：拖动顶点后，外接圆、圆心、交点等依赖对象同步更新。
-- **度量与变换**：长度、角度、面积、坐标、斜率、计算器；平移、旋转、缩放、对称、反演等。
-- **演示模式**：全屏演示、白板笔批注、激光笔。
-- **新手教学**：在真实画布上分步引导，完成任务才进入下一步。
-- **条件作图**：输入若干几何条件，自动生成满足条件的图形（详见下文）。
-- **导入导出**：`.dsg` 文档、SVG、PNG；Node API 与命令行渲染。
+> [在线体验](https://dsg-pro.pages.dev) · [作图样例](https://dsg-pro.pages.dev/examples/) · [快速开始](#快速开始) · [代码 API](#代码-api插入-svg)
+
+## 特性
+
+| 方向 | 能力 |
+| --- | --- |
+| 几何内核 | 点、线段、射线、直线、圆、圆弧、多边形；交点、中点、垂足、切线、极线、根轴；三角形心、反演、螺旋相似等专业构造 |
+| 度量与变换 | 长度、角度、面积、坐标、斜率、计算器；平移、旋转、缩放、对称、反演 |
+| 动态构造 | 依赖图驱动求值：拖动后外接圆、交点、中位线等依赖对象同步更新；退化时降级而不是崩溃 |
+| 作图工具 | 选择 / 点 / 线 / 圆 / 多边形 / 文字 / 度量 / 变换 / 笔迹；吸附、框选、快捷键、右键菜单 |
+| 演示 | 全屏演示、白板笔批注与橡皮、激光笔；桌面端支持多显示器投影镜像 |
+| 教学与题目 | 新手教学分步引导；条件作图自动求解；内置作图样例，打开即可拖动验证 |
+| 文档 | `.dsg` 文档读写、多页、撤销重做、未保存缓存、导入导出 SVG / PNG / PDF |
+| 扩展 | 浏览器内 `Sketchpad` 代码 API（插入 SVG）；Node 渲染 API 与 `dsg-render` 命令行 |
 
 ## 快速开始
 
 要求 Node.js >= 20。
 
 ```bash
-npm install
+npm ci
 npm run dev:web
 # 打开 http://127.0.0.1:5173/web/index.html
 ```
 
 常用脚本：
 
-```bash
-npm run typecheck        # 主工程类型检查
-npm run typecheck:web    # Web 外壳类型检查
-npm run test:quick       # 单元测试（跳过 fuzz）
-npm run test             # 全量测试
-npm run build:pkg        # dist/：Node 包与类型声明
-npm run build:web        # dist-web/：可部署的静态站点
+| 命令 | 作用 |
+| --- | --- |
+| `npm run dev:web` | 本地开发服务器（仅监听 127.0.0.1） |
+| `npm run typecheck` / `typecheck:web` | 内核 / Web 外壳类型检查 |
+| `npm run test:quick` | 单元测试（跳过 fuzz） |
+| `npm run test` | 全量测试 |
+| `npm run build:pkg` | `dist/`：Node 包与类型声明 |
+| `npm run build:web` | `dist-web/`：可部署的静态站点 |
+| `npm run verify:web` | 无头浏览器验收（需本机 Chrome） |
+
+## 作图样例
+
+首页「作图样例」板块与 `/examples` 页面共用同一批样例。每条样例都只用文档层公开的 `Page.add` 装配，打开后就是一份普通文档，可以继续拖点、撤销、另存。
+
+- 三圆根轴共点
+- 两圆的四条公切线
+- 三圆的内 Soddy 圆（外心动态构造，拖动后仍精确相切）
+- 圆是两条函数曲线（坐标法）
+- 过圆外一点作切线
+- 圆与直线相切
+
+## 代码 API：插入 SVG
+
+站点导出一个稳定的 ES 模块 `/api.js`，可把 SVG 作为**文档对象**插入当前画布（可选中、可保存、随 `.dsg` 往返）：
+
+```js
+import { insertSvg, currentApp } from '/api.js';
+
+const id = await insertSvg(
+  '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 50">' +
+    '<rect width="100" height="50" fill="#4a90d9"/></svg>',
+  { x: 0, y: 0, width: 4 }
+);
+console.log(currentApp().page.scene.geometryOf(id)?.kind); // image
 ```
+
+`insertSvg(svg, options?)` 的参数：
+
+| 字段 | 含义 |
+| --- | --- |
+| `x` / `y` | 图片中心的世界坐标；缺省为当前视口中心 |
+| `width` / `height` | 世界长度；只给一边时按 SVG `viewBox` 比例补另一边，都不给时宽 4 |
+
+返回新对象 id 的 `Promise`。浏览器控制台里也可以直接 `await sketchpad.insertSvg(svg, { width: 3 })`。
+
+该模块依赖页面上的画板实例，因此只在**本站页面**内有效；在第三方页面单独 import 会提示找不到画板。完整说明见 [API 文档](src/shell/api.ts)。
 
 ## 条件作图
 
@@ -114,28 +161,7 @@ npm run pack:desktop:win   # dist-desktop-win/（Windows x64）
 3. 演示窗口是当前画布的实时镜像：编辑、拖点、翻页、缩放都会同步过去；选择框、悬停、构造预览不会出现在投影上。
 4. 在演示窗口按 `Esc` / `F5` 只关闭演示窗口，编辑窗口不受影响。只有一块显示器时，演示窗口会暂时盖住编辑窗口。
 
-## CI
-
-GitHub Actions 工作流见 [.github/workflows/ci.yml](.github/workflows/ci.yml)，在 `push` / `pull_request` 到 `master` 以及手动触发时运行：
-
-| Job | 内容 | 产物 |
-| --- | --- | --- |
-| `web` | 类型检查、单元测试、`build:web` | `dsg-web-dist.tar.gz`（`dist-web/` 静态站点） |
-| `desktop` | Linux Electron 打包、Xvfb 冒烟验证 | `dsg-desktop-linux-x64.tar.gz` + SHA256 |
-| `desktop-win` | 交叉下载 Windows Electron、打包 | `dsg-desktop-win-x64.zip` + SHA256 |
-
-本地也可以直接产出：
-
-```bash
-npm run pack:desktop       # dist-desktop/（Linux x64）
-npm run pack:desktop:win   # dist-desktop-win/（Windows x64）
-```
-
-Linux 包用 `pack.mjs` 复用本机 Electron 发行版；Windows 包用 `pack-win.mjs` 通过 `@electron/get` 下载 `electron-v*-win32-x64.zip` 后套壳，不需要 Wine。macOS 打包尚未实现。所有 CI 产物保留 14 天，可在 Actions 运行详情页下载；Windows 包目前未做代码签名，首次运行可能触发 SmartScreen 提示。
-
 ## 部署到静态托管
-
-先构建静态站点：
 
 ```bash
 npm run build:web
@@ -149,9 +175,9 @@ export CLOUDFLARE_API_TOKEN=...
 npx wrangler pages deploy dist-web --project-name <project-name> --branch main
 ```
 
-凭据只通过环境变量传入，不要写进仓库。`dist-web/` 构建会给模块和样式 URL 加构建版本号，避免静态资源缓存导致「HTML 已更新、JS 还是旧的」。
+凭据只通过环境变量传入，不要写进仓库。构建会给模块和样式 URL 加版本号，避免静态资源缓存导致「HTML 已更新、JS 还是旧的」。
 
-## 目录结构
+## 项目结构
 
 ```text
 src/
@@ -161,7 +187,7 @@ src/
   interaction/  工具与状态机
   render/       Canvas / SVG 渲染
   ui/           工具栏、菜单、属性面板
-  shell/        浏览器外壳、欢迎页、条件作图、教程
+  shell/        浏览器外壳、欢迎页、样例、条件作图、代码 API
   io/           .dsg 读写
 web/            页面入口、样式、KaTeX 资源
 desktop/        Electron 外壳
@@ -171,9 +197,9 @@ bin/            dsg-render 命令行
 examples/       示例文档与脚本
 ```
 
-更多设计细节见 [ARCHITECTURE.md](ARCHITECTURE.md)、[FORMAT.md](FORMAT.md)、[LAYOUT.md](LAYOUT.md)。
+设计细节见 [ARCHITECTURE.md](ARCHITECTURE.md)、[FORMAT.md](FORMAT.md)、[LAYOUT.md](LAYOUT.md)。
 
-## 测试
+## 测试与 CI
 
 ```bash
 npm run typecheck
@@ -183,8 +209,18 @@ npm run test:quick
 
 测试覆盖几何内核、命令与撤销、`.dsg` 读写、渲染、UI 规则以及条件作图生成器。
 
+GitHub Actions 工作流见 [.github/workflows/ci.yml](.github/workflows/ci.yml)，在 `push` / `pull_request` 到 `master` 以及手动触发时运行：
+
+| Job | 内容 | 产物 |
+| --- | --- | --- |
+| `web` | 类型检查、单元测试、`build:web` | `dsg-web-dist.tar.gz`（`dist-web/` 静态站点） |
+| `desktop` | Linux Electron 打包、Xvfb 冒烟验证 | `dsg-desktop-linux-x64.tar.gz` + SHA256 |
+| `desktop-win` | 交叉下载 Windows Electron、打包 | `dsg-desktop-win-x64.zip` + SHA256 |
+
+Linux 包复用本机 Electron 发行版；Windows 包通过 `@electron/get` 下载 `electron-v*-win32-x64.zip` 后套壳，不需要 Wine。macOS 打包尚未实现。CI 产物保留 14 天；Windows 包未做代码签名，首次运行可能触发 SmartScreen 提示。
+
 ## 安全说明
 
-- 仓库不包含任何 API Token、账号 ID、私钥或本地部署状态。
-- `.env`、`*.pem`、`*.key`、`.wrangler/` 等已在 `.gitignore` 中排除。
+- 仓库不包含 API Token、账号 ID、私钥或本地部署状态，提交历史中也没有这类内容。
+- `.env`、`*.pem`、`*.key`、`.wrangler/`、构建产物等已在 `.gitignore` 中排除。
 - 部署凭据请使用 CI 的加密变量或本地环境变量，不要提交到 Git。
