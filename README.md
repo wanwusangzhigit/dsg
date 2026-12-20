@@ -2,6 +2,7 @@
 
 [![CI](https://github.com/wanwusangzhigit/dsg/actions/workflows/ci.yml/badge.svg)](https://github.com/wanwusangzhigit/dsg/actions/workflows/ci.yml)
 [![Node](https://img.shields.io/badge/node-%E2%89%A520-informational)](https://nodejs.org)
+[![License](https://img.shields.io/badge/license-AGPL--3.0-blue)](LICENSE)
 [![在线体验](https://img.shields.io/badge/demo-dsg--pro.pages.dev-4a90d9)](https://dsg-pro.pages.dev)
 
 一个在浏览器里运行的动态几何环境：点、线、圆都是**可拖动的真实构造**，拖动任意自由点，依赖它的图形会实时重算。同一份文档也能在 Node 侧渲染为 SVG / PNG，并打包成 Electron 桌面应用。
@@ -224,3 +225,9 @@ Linux 包复用本机 Electron 发行版；Windows 包通过 `@electron/get` 下
 - 仓库不包含 API Token、账号 ID、私钥或本地部署状态，提交历史中也没有这类内容。
 - `.env`、`*.pem`、`*.key`、`.wrangler/`、构建产物等已在 `.gitignore` 中排除。
 - 部署凭据请使用 CI 的加密变量或本地环境变量，不要提交到 Git。
+
+## 许可证
+
+本项目以 **GNU Affero General Public License v3.0**（AGPL-3.0）发布，许可证全文见 [LICENSE](LICENSE)。
+
+AGPL-3.0 与 GPL-3.0 的关键区别在第 13 条：如果修改后的程序通过网络向用户提供服务，也必须向这些用户提供对应的源代码。因此把本站（或它的修改版）部署成在线服务时，需要公开你实际运行的那份源码。
