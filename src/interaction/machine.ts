@@ -108,7 +108,8 @@ export class ToolMachine {
   setTool(ctx: ToolContext, tool: Tool): ToolResult {
     this.abandon();
     this.tool = tool;
-    this.status = defaultStatus(tool, [], null);
+    // 切到多槽工具就报「先点哪一格」：等鼠标进画布才提示，等于让用户先猜一次
+    this.status = defaultStatus(tool, [], this.nextSlotOf());
     this.cursor = tool.cursorIdle;
     return this.result(ctx, [], true);
   }
@@ -116,7 +117,7 @@ export class ToolMachine {
   /** `Tool.reset()`（5 的接口最后一项）：丢掉当前构造已收集的参数，回到本工具的初始态 */
   reset(ctx: ToolContext): ToolResult {
     this.abandon();
-    this.status = defaultStatus(this.tool, [], null);
+    this.status = defaultStatus(this.tool, [], this.nextSlotOf());
     this.cursor = this.tool.cursorIdle;
     return this.result(ctx, [], true);
   }
@@ -833,6 +834,11 @@ export function typeLabel(type: ObjType): string {
 
 /** `slotRejectReason` 的枚举码翻成人话：4.3 的高亮判据与这段文案同源，不会一处说能填一处说不能 */
 function rejectText(slot: Slot, geom: Geometry): string {
+  // `requires` 的失败原因不能只说「点不能作驱动点」：点可以，缺的是「这个点挂在某条路径上」
+  if (slot.requires === 'onPath' && geom.kind === 'point') {
+    return '驱动点必须是能沿路径拖动的点：先用「点」工具在线段、圆或弧上作一个点';
+  }
+  if (slot.requires === 'closed' && geom.kind === 'polygon') return '多边形必须闭合才能作内部';
   return `${labelOfKind(geom)}不能作${slot.role}`;
 }
 

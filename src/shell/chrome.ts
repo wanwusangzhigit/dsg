@@ -54,8 +54,9 @@ const button = makeButton;
 const TOOL_MENU_IDS: readonly MenuId[] = ['tools', 'construct', 'measure', 'transform'];
 
 /**
- * 左侧图标条上那十个工具的符号。没有图标资源，用字形代替；文字名在 `title` 里。
- * 只覆盖「工具」菜单本身（选择 / 点 / 线 / 圆 / 多边形），其余 50 条工具走工具文件夹。
+ * 左侧图标条上的主工具符号。没有图标资源，用字形代替；文字名在 `title` 里。
+ * 只覆盖「工具」菜单本身（选择 / 点 / 线 / 圆 / 多边形）与常驻的轨迹，
+ * 其余构造、度量、变换工具走工具文件夹。
  */
 const TOOL_GLYPHS: Record<string, string> = {
   select: '↖',
@@ -79,7 +80,11 @@ const TOOL_GLYPHS: Record<string, string> = {
  */
 const HAND_ICON =
   '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M9 13V6.5a1.5 1.5 0 0 1 3 0V12"/><path d="M12 12V5.5a1.5 1.5 0 0 1 3 0V12"/><path d="M15 12V7a1.5 1.5 0 0 1 3 0v5.5"/><path d="M18 12.5V10a1.5 1.5 0 0 1 3 0v4.5a6.5 6.5 0 0 1-6.5 6.5H13a6 6 0 0 1-4.2-1.7L4.4 16.4a1.6 1.6 0 0 1 2.3-2.3L9 16.4"/></svg>';
-const TOOL_SVGS: Readonly<Record<string, string>> = { hand: HAND_ICON };
+const TOOL_SVGS: Readonly<Record<string, string>> = {
+  hand: HAND_ICON,
+  // 轨迹：一条拖出来的曲线，两端各一个点（与抓手同一套 1.5px 线稿）
+  locus: '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 18c3.5-9.5 12.5-9.5 16 0"/><circle cx="4" cy="18" r="1.8"/><circle cx="20" cy="18" r="1.8"/></svg>'
+};
 
 /** 工具按钮的字形：有 SVG 用 SVG，否则回落到文本字形（保持与其它图标同一套颜色） */
 function paintToolGlyph(el: HTMLElement, id: string, fallback: string): void {
@@ -168,8 +173,8 @@ export class Chrome {
   }
 
   /**
-   * 左侧 44px 图标条：九个主工具的图标（线与圆已各合并为一颗）+ 「工具文件夹」+ 偏好退路。
-   * 主工具与其余 50 条工具都取自同一份 `ui/menu` 投影，这里不另列清单；
+   * 左侧 44px 图标条：选择、点、线、圆、多边形、坐标系与轨迹（线与圆已各合并为一颗）
+   * + 「工具文件夹」+ 偏好退路。主工具与其余工具都取自同一份 `ui/menu` 投影，这里不另列清单；
    * 图标只是呈现，工具行为仍在状态机与动作层。
    */
   private buildPalette(): void {
@@ -177,9 +182,22 @@ export class Chrome {
     const frag = document.createDocumentFragment();
     this.toolButtons = new Map();
     this.mergedBtns = new Map();
-    const items = hints(menuById('tools').items).filter(
+    const toolItems = hints(menuById('tools').items).filter(
       (item): item is MenuItem & { action: { kind: 'tool'; toolId: string } } => item.action !== undefined && item.action.kind === 'tool'
     );
+    // 轨迹住在构造菜单，但它是「拖一遍看关系是否保持」最常用的一步，所以图标条上也常驻一颗。
+    // 这里只是借用菜单投影里的那一项，不另抄清单（工具的唯一事实来源仍是 `interaction/tools.ts`）
+    const locusItem = hints(menuById('construct').items).find(
+      (item): item is MenuItem & { action: { kind: 'tool'; toolId: string } } =>
+        item.action !== undefined && item.action.kind === 'tool' && item.action.toolId === 'locus'
+    );
+    const afterPoint = toolItems.findIndex((item) => item.action.toolId === 'point');
+    const items =
+      locusItem === undefined
+        ? toolItems
+        : afterPoint < 0
+          ? [...toolItems, locusItem]
+          : [...toolItems.slice(0, afterPoint + 1), locusItem, ...toolItems.slice(afterPoint + 1)];
     const byId = new Map(items.map((item) => [item.action.toolId, item]));
     this.mergedItems = byId;
     const emitted = new Set<string>();

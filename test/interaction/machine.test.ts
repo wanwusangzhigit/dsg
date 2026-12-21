@@ -699,6 +699,8 @@ describe('轨迹工具：驱动者必须是路径上的点，被追踪者必须�
     const r = h.tap(W(0, 0));
     expect(r.slots).toHaveLength(0);
     expect(r.cursor).toBe('not-allowed');
+    // 拒收理由要说清「要去路径上作点」，而不是含糊的「点不能作驱动点」
+    expect(r.status).toContain('路径');
   });
 
   it('合法的一对参数构造出 LOCUS，采样由内核在依赖图上完成', () => {

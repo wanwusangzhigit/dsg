@@ -103,6 +103,7 @@ async function main() {
     await checkWelcomeDraft(cdp, sessionId);
     await checkProblemTangent(cdp, sessionId);
     await verifyExamples(cdp, sessionId);
+    await verifyLocus(cdp, sessionId);
 
     // 页面报错必须浮出来：白屏也能截出一张全黑的图，只比对像素是查不出「模块根本没跑起来」的
     const consoleErrors = await evaluate(cdp, sessionId, 'window.__errors ?? []').catch(() => []);
@@ -239,8 +240,8 @@ async function checkUi(cdp, sessionId) {
 
   const zones = await layout(cdp, sessionId);
   check(
-    '区带：9 个菜单 / 9 个工具图标 / 1 个工具文件夹 / 1 个页面标签 / 1 条状态栏 / 右侧颜色与属性栏有行',
-    zones.menus === 9 && zones.tools === 9 && zones.folder === 1 && zones.tabs === 1 && zones.strip === 1 && zones.propsRows > 0,
+    '区带：9 个菜单 / 10 个工具图标 / 1 个工具文件夹 / 1 个页面标签 / 1 条状态栏 / 右侧颜色与属性栏有行',
+    zones.menus === 9 && zones.tools === 10 && zones.folder === 1 && zones.tabs === 1 && zones.strip === 1 && zones.propsRows > 0,
     json(zones)
   );
   check(
@@ -2288,7 +2289,7 @@ async function checkCrossingClick(cdp, sessionId) {
 
 /** M10：工具语义分组与折叠（参考原版「工具文件夹」的分类列） */
 async function checkToolGroups(cdp, sessionId) {
-  /* ① 菜单栏「构造」只展开基础构造：一个组标题、十条工具，默认全展开 */
+  /* ① 菜单栏「构造」展开基础构造与轨迹：两个组标题、十一条工具，默认全展开 */
   await clickSel(cdp, sessionId, '#menubar button[data-menu="construct"]');
   const shape = await evaluate(cdp, sessionId, `(() => {
     const heads = [...document.querySelectorAll('#pop [data-group-head]')];
@@ -2301,9 +2302,10 @@ async function checkToolGroups(cdp, sessionId) {
       toolBtns: document.querySelectorAll('#pop .pop-item').length
     };
   })()`);
-  check('菜单栏「构造」只展开基础构造：一个组标题、十条工具、默认展开',
-    shape.titles.length === 1 && shape.bodies === 1 && shape.titles[0].includes('基础构造') &&
-    shape.toolBtns === 10 && shape.hidden === 0, json(shape));
+  check('菜单栏「构造」展开基础构造与轨迹：两个组标题、十一条工具、默认展开',
+    shape.titles.length === 2 && shape.bodies === 2 &&
+    shape.titles.some((t) => t.includes('基础构造')) && shape.titles.some((t) => t.includes('轨迹')) &&
+    shape.toolBtns === 11 && shape.hidden === 0, json(shape));
   check('组标题不是 <button>（按 button 查的脚本不会误命中）', shape.headIsButton === 0, json(shape));
 
   /* ② 点组标题折叠：只有那一组的 body 变 hidden，组内按钮仍在 DOM */
@@ -2314,7 +2316,7 @@ async function checkToolGroups(cdp, sessionId) {
     toolBtns: document.querySelectorAll('#pop .pop-item').length
   }))()`);
   check('点组标题折叠该组：body 收起、箭头变、按钮仍在 DOM',
-    folded.collapsed === true && folded.caret === '▸' && folded.toolBtns === 10, json(folded));
+    folded.collapsed === true && folded.caret === '▸' && folded.toolBtns === 11, json(folded));
 
   /* ③ 折叠跨菜单重建保持（会话态，Set 存在 Chrome 里） */
   await pressKey(cdp, sessionId, 'Escape', 'Escape');
@@ -2338,8 +2340,17 @@ async function checkToolGroups(cdp, sessionId) {
     folder: document.querySelectorAll('#palette .tool-folder').length,
     heads: document.querySelectorAll('#palette [data-group-head]').length
   }))()`);
-  check('左侧图标条：9 个主工具 + 1 个工具文件夹，没有常驻分组标题',
-    palette.tools === 9 && palette.folder === 1 && palette.heads === 0, json(palette));
+  check('左侧图标条：10 个主工具（含常驻「轨迹」）+ 1 个工具文件夹，没有常驻分组标题',
+    palette.tools === 10 && palette.folder === 1 && palette.heads === 0, json(palette));
+  // 轨迹此前只在工具文件夹里，用户找不到：图标条常驻一颗，点过去状态栏要说清第一步选什么
+  await clickSel(cdp, sessionId, '#palette [data-tool="locus"]');
+  const locusHint = await evaluate(cdp, sessionId, `(() => ({
+    tool: document.getElementById('app').dataset.tool,
+    status: document.getElementById('status').textContent ?? ''
+  }))()`);
+  check('点「轨迹」后切到轨迹工具，状态栏提示先选驱动点',
+    locusHint.tool === 'locus' && locusHint.status.includes('驱动点'), json(locusHint));
+  await clickSel(cdp, sessionId, '#palette [data-tool="select"]');
   await clickSel(cdp, sessionId, '#palette .tool-folder');
   const folderPop = await evaluate(cdp, sessionId, `(() => ({
     heads: document.querySelectorAll('#pop .pop-group-head').length,
@@ -3103,6 +3114,32 @@ async function checkTutorial(cdp, sessionId) {
     json(inserted)
   );
   await shoot(cdp, sessionId, 'api-svg');
+}
+
+/**
+ * 轨迹（2.7）：工具栏入口与引导已在 checkUi 里验过；这里验真实页面上轨迹对象确实求值成曲线。
+ * aggregate 场景的驱动点是线段上的点，被追踪者是依赖它的中点——正是「求点的轨迹」的典型用法。
+ */
+async function verifyLocus(cdp, sessionId) {
+  await navigate(cdp, sessionId, `${BASE}/?welcome=off`);
+  await evaluate(cdp, sessionId, `__app.scenario('aggregate', 0)`);
+  await settle(cdp, sessionId);
+  const locus = await evaluate(
+    cdp,
+    sessionId,
+    `(() => {
+      const item = __app.app.page.items().find((i) => i.type === 0x0060);
+      if (item === undefined) return null;
+      const g = item.geometry;
+      return { kind: g?.kind ?? null, curves: g?.kind === 'locus' ? g.curves.length : 0, points: g?.kind === 'locus' ? g.curves[0].length : 0 };
+    })()`
+  );
+  check(
+    '轨迹对象在真实页面上求值成曲线（沿驱动点采样）',
+    locus !== null && locus.kind === 'locus' && locus.curves === 1 && locus.points >= 2,
+    json(locus)
+  );
+  await shoot(cdp, sessionId, 'locus-aggregate');
 }
 
 /**

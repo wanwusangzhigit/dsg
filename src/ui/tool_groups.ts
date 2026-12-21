@@ -100,7 +100,8 @@ export function groupsOfMenu(menu: string): readonly ToolGroup[] {
  * （左侧图标条的「更多工具」）里，入口一个都不少。工具文件夹本身**不受此表影响**。
  */
 export const MENU_BAR_GROUPS: Readonly<Partial<Record<ToolMenu, readonly string[]>>> = {
-  construct: ['basic-construct']
+  // 轨迹只有一条工具，却是「拖出来看关系」最常用的一步，和基础构造一起露在菜单栏
+  construct: ['basic-construct', 'locus']
 };
 
 /** 菜单栏要显示的组；没有配置就是全部组（顺序同 `groupsOfMenu`） */
