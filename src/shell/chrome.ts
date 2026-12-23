@@ -540,6 +540,9 @@ export class Chrome {
     rowEl.setAttribute('aria-pressed', String(r.selected));
     rowEl.title = `${r.name} · ${r.typeName}`;
     const pick = (shift: boolean): void => {
+      // 用着工具时，清单里的一行就是画布上的那个对象：先问工具吃不吃（4.5）。
+      // 加 Shift 仍按老语义往选择集里加减——多选与「喂工具」是两件事，不混在一次点击里
+      if (!shift && this.host.useObject(r.id)) return;
       this.host.run(shift ? { ...r.selectAction, on: 'toggle' } : r.selectAction);
     };
     rowEl.addEventListener('click', (e) => pick(e.shiftKey));

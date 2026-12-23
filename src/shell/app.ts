@@ -760,6 +760,17 @@ export class App implements ShellHost {
     this.refresh();
   }
 
+  /**
+   * 4.5：用对象列表的一行代替在画布上点它。判定与落点全交给状态机（`useObjectFromList`），
+   * 外壳只做「结果落地」这一件事；返回 false 表示这一行该按原语义切选择。
+   */
+  useObject(id: number): boolean {
+    const r = this.machine.useObjectFromList(this.toolContext(), id);
+    if (r === null) return false;
+    this.accept(r, true);
+    return true;
+  }
+
   openDialog(which: string, args?: { readonly ids?: readonly number[] }): void {
     // 同一时刻只该开着一个东西：浮层先收，对话框才是主角
     this.chrome.closePop();

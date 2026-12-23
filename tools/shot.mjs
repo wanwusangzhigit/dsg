@@ -104,6 +104,7 @@ async function main() {
     await checkProblemTangent(cdp, sessionId);
     await verifyExamples(cdp, sessionId);
     await verifyLocus(cdp, sessionId);
+    await verifyObjectList(cdp, sessionId);
 
     // 页面报错必须浮出来：白屏也能截出一张全黑的图，只比对像素是查不出「模块根本没跑起来」的
     const consoleErrors = await evaluate(cdp, sessionId, 'window.__errors ?? []').catch(() => []);
@@ -3140,6 +3141,46 @@ async function verifyLocus(cdp, sessionId) {
     json(locus)
   );
   await shoot(cdp, sessionId, 'locus-aggregate');
+}
+
+/**
+ * 4.5：用着工具时，点对象列表的一行等于在画布上点那个对象。
+ * 这里切到「中点」工具后只点清单里两行点，全程不碰画布——应当多出一个中点。
+ */
+async function verifyObjectList(cdp, sessionId) {
+  await navigate(cdp, sessionId, `${BASE}/?welcome=off`);
+  await evaluate(cdp, sessionId, `__app.scenario('medial', 0)`);
+  await settle(cdp, sessionId);
+  const before = await evaluate(
+    cdp,
+    sessionId,
+    `(() => {
+      const items = __app.app.page.items();
+      return { count: items.length, ids: items.map((i) => i.id), points: items.filter((i) => i.geometry?.kind === 'point').map((i) => i.id) };
+    })()`
+  );
+  check('对象列表验收的前置：场景里至少有两个点', before.points.length >= 2, json(before));
+  // 中点不在图标条上：从菜单栏「构造」里选，模拟真实入口
+  await clickSel(cdp, sessionId, '#menubar button[data-menu="construct"]');
+  await clickSel(cdp, sessionId, '#pop [data-key="midpoint"]');
+  await clickSel(cdp, sessionId, `#objects .obj-row[data-obj="${before.points[0]}"]`);
+  await clickSel(cdp, sessionId, `#objects .obj-row[data-obj="${before.points[1]}"]`);
+  const after = await evaluate(
+    cdp,
+    sessionId,
+    `(() => {
+      const known = new Set(${JSON.stringify(before.ids)});
+      const items = __app.app.page.items();
+      const fresh = items.filter((i) => !known.has(i.id));
+      return { count: items.length, types: fresh.map((i) => i.type), status: __app.app.report().status };
+    })()`
+  );
+  check(
+    '点清单两行即作出中点：对象 +1、类型 MIDPOINT、状态栏报已构造',
+    after.count === before.count + 1 && after.types.length === 1 && after.types[0] === 0x0004 && String(after.status).includes('中点'),
+    json(after)
+  );
+  await shoot(cdp, sessionId, 'object-list-tool');
 }
 
 /**

@@ -1295,3 +1295,64 @@ describe('参数滑块：拖动改的是这个数，不是这个对象（2.5）'
   });
 
 });
+
+/* ------------------------------------------------- 对象列表（4.5 的清单入口） */
+
+describe('对象列表点一行 = 在画布上点那个对象（4.5）', () => {
+  it('中点工具：点两行点就得到中点，全程不碰画布', () => {
+    const h = new Harness(toolOrThrow('midpoint'));
+    const A = addFree(h, 0, 0);
+    const B = addFree(h, 4, 2);
+    const r1 = h.machine.useObjectFromList(h.ctx(), A);
+    expect(r1).not.toBeNull();
+    h.page.apply(r1!.intents);
+    expect(r1!.slots).toEqual([A]);
+    const r2 = h.machine.useObjectFromList(h.ctx(), B)!;
+    const constructs = constructOf(r2);
+    expect(constructs).toHaveLength(1);
+    expect(constructs[0]!.type).toBe(ObjType.MIDPOINT);
+    expect(constructs[0]!.parents).toEqual([A, B]);
+    h.page.apply(r2.intents);
+    const M = h.lastConstructed();
+    expectNear(h.pointOf(M).x, 2);
+    expectNear(h.pointOf(M).y, 1);
+  });
+
+  it('选择工具不吃这一行：返回 null，调用方照旧把这一行当选择', () => {
+    const h = new Harness(toolOrThrow('select'));
+    const A = addFree(h, 0, 0);
+    expect(h.machine.useObjectFromList(h.ctx(), A)).toBeNull();
+  });
+
+  it('点工具也不吃：它是落点工具，没有「用某个对象」这回事', () => {
+    const h = new Harness(toolOrThrow('point'));
+    const A = addFree(h, 0, 0);
+    expect(h.machine.useObjectFromList(h.ctx(), A)).toBeNull();
+  });
+
+  it('种类不对时拒收，文案与画布点击同源（圆工具遇到线段）', () => {
+    const h = new Harness(toolOrThrow('circle'));
+    const A = addFree(h, 0, 0);
+    const B = addFree(h, 4, 0);
+    const S = addSeg(h, A, B);
+    const r = h.machine.useObjectFromList(h.ctx(), S)!;
+    expect(r.slots).toEqual([]);
+    expect(r.cursor).toBe('not-allowed');
+    expect(r.status).toContain('不能作');
+    // 同一次点击在画布上的裁决：把指针放到线段中点，两边说同一句话
+    h.snap = SNAP_OBJECT;
+    expect(h.down(W(2, 0)).status).toBe(r.status);
+  });
+
+  it('参数已齐时再点一行只提示按 Enter，不会偷偷多装一格', () => {
+    const h = new Harness(toolOrThrow('polygon'));
+    const A = addFree(h, 0, 0);
+    const B = addFree(h, 4, 0);
+    const C = addFree(h, 2, 3);
+    const D = addFree(h, 6, 3);
+    for (const id of [A, B, C]) h.page.apply(h.machine.useObjectFromList(h.ctx(), id)!.intents);
+    const extra = h.machine.useObjectFromList(h.ctx(), D)!;
+    expect(extra.status).toContain('按 Enter');
+    expect(extra.intents).toHaveLength(0);
+  });
+});

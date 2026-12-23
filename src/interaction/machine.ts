@@ -330,8 +330,22 @@ export class ToolMachine {
       this.status = `${this.tool.label}：参数已齐，按 Enter 提交`;
       return this.result(ctx, [], true);
     }
-    const geom = ctx.scene.geometryOf(hit.id);
-    const type = typeOf(ctx, hit.id);
+    return this.acceptObject(ctx, hit.id, hover.world, hover);
+  }
+
+  /**
+   * 把一个对象装进下一槽。画布点击（`downSlots`）与对象列表点击（`useObjectFromList`）共用这一条判定，
+   * 于是「列表里点得到的」与「画布上点得到的」不会各有一套宽容度。
+   */
+  private acceptObject(ctx: ToolContext, id: number, world: Vec2, hover: HoverInfo | null): ToolResult {
+    const next = this.nextSlotOf();
+    if (next === null) {
+      this.cursor = 'not-allowed';
+      this.status = `${this.tool.label}：参数已齐，按 Enter 提交`;
+      return this.result(ctx, [], true);
+    }
+    const geom = ctx.scene.geometryOf(id);
+    const type = typeOf(ctx, id);
     if (geom === null || type === null) {
       this.status = '这个对象还没有有效的几何，不能作参数（3.3）';
       this.cursor = 'not-allowed';
@@ -339,19 +353,48 @@ export class ToolMachine {
     }
     // 3.3 的原因要盖过槽位类型：invalid 对象在屏幕上看得见、几何也取得到，
     // 只报「线不能作端点」会让人以为是选错了种类，而真正的问题是那个对象已经退化了
-    if (!ctx.scene.isUsableInput(hit.id)) {
-      this.status = `${labelOf(ctx, hit.id)} 当前无效，不能作参数（3.3）`;
+    if (!ctx.scene.isUsableInput(id)) {
+      this.status = `${labelOf(ctx, id)} 当前无效，不能作参数（3.3）`;
       this.cursor = 'not-allowed';
       return this.result(ctx, [], true);
     }
-    if (!hover.acceptable) {
+    if (slotRejectReason(next, geom, type) !== null) {
       this.status = rejectText(next, geom);
       this.cursor = 'not-allowed';
       return this.result(ctx, [], true);
     }
     // 同一个对象可以装两个槽（中点「两个重合的端点」在内核里是合法的退化情形），但同一个槽不能重复装
-    if (!this.filled.some((f) => f.id === hit.id)) this.filled.push({ id: hit.id, geometry: geom });
-    return this.tryCommit(ctx, hover.world, hover, false);
+    if (!this.filled.some((f) => f.id === id)) this.filled.push({ id, geometry: geom });
+    return this.tryCommit(ctx, world, hover, false);
+  }
+
+  /**
+   * 4.5：对象列表的一行就是画布上的那个对象。用着工具时点一行 = 在画布上点它，
+   * 落点取对象的包围盒中心（度量锚点、参数方向用它）。返回 null = 这一行不归工具管
+   * （选择、点、抓手），调用方照旧把这一行当选择。
+   */
+  useObjectFromList(ctx: ToolContext, id: number): ToolResult | null {
+    if (this.tool.behavior !== 'slots') return null;
+    // 拖动/平移进行中时列表不该插手：那些相位里的按下-抬起要成对收尾
+    if (this.phase === 'pan' || this.phase === 'dragPoint') return null;
+    const geom = ctx.scene.geometryOf(id);
+    if (geom === null) {
+      this.status = '这个对象还没有有效的几何，不能作参数（3.3）';
+      this.cursor = 'not-allowed';
+      return this.result(ctx, [], true);
+    }
+    const box = boundsOf(geom);
+    const world = box === null ? { x: 0, y: 0 } : { x: (box.minX + box.maxX) / 2, y: (box.minY + box.maxY) / 2 };
+    // 列表点击没有指针位置，也就没有交叉处与吸附：hover 只用来把落点与可接受性传给提交那一步
+    const hover: HoverInfo = {
+      hit: { id, priority: geom.kind === 'point' ? 'point' : 'curve', zOrder: 0, distancePx: 0, nearestWorld: world, param: null },
+      acceptable: true,
+      world,
+      snapMark: null,
+      crossing: null
+    };
+    this.hover = hover;
+    return this.acceptObject(ctx, id, world, hover);
   }
 
   /**
