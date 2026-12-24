@@ -46,6 +46,8 @@ export interface PropertyRow {
   readonly unit?: string;
   /** 有这一行但此刻改不了：文案说清为什么，而不是灰一个控件不解释 */
   readonly disabled?: string;
+  /** 空值时框里的灰字提示（例如轨迹的区间空着 = 用宿主整条路径），不是值本身 */
+  readonly placeholder?: string;
 }
 
 export interface PropertyGroup {
@@ -100,6 +102,8 @@ export interface NumCell {
   readonly value: number | null;
   /** 这一格此刻改不了：说清是被谁代管的（例如迭代深度由某个参数驱动），而不是灰一个框不解释 */
   readonly readonlyReason?: string;
+  /** 空值的灰字提示（轨迹区间留空 = 整条路径）：说清「空」不是「没读到」 */
+  readonly placeholder?: string;
 }
 
 /**
@@ -369,7 +373,14 @@ function numberRows(o: PanelObject): readonly PropertyRow[] {
       continue;
     }
     rows.push(
-      row(key, label, 'number', shown ?? '', { kind: 'object', op: 'param', ids, field: c.field, value: shown }, NUM_FIELD_HINTS[c.field])
+      row(
+        key,
+        label,
+        'number',
+        shown ?? '',
+        { kind: 'object', op: 'param', ids, field: c.field, value: shown },
+        { ...NUM_FIELD_HINTS[c.field], placeholder: c.placeholder }
+      )
     );
   }
   return rows;

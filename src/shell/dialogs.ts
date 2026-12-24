@@ -124,6 +124,8 @@ export class Dialogs {
 
   private build(which: string, args?: DialogArgs): HTMLElement {
     switch (which) {
+      case 'new':
+        return this.card('新建画板', this.newBody(), '新建会换一份空白文档：对象、页面、撤销栈与动画记录都不保留；需要保留当前内容请先「保存」');
       case 'documentOptions':
         return this.card('文档属性', this.documentBody(), '改动即时生效；口径属文档，会随 `.dsg` 一起保存');
       case 'objectProperties':
@@ -173,6 +175,24 @@ export class Dialogs {
   }
 
   /* ---------------------------------------------------------------- 各对话框 */
+
+  /**
+   * 「新建画板」：先让用户看清代价再动手。这不是多余的确认——「新建」两个字离「打开」只有一格，
+   * 而它真的会把当前这份文档换掉。
+   */
+  private newBody(): HTMLElement {
+    const box = document.createElement('div');
+    box.className = 'form';
+    box.appendChild(this.note('当前画板的全部对象、页面与撤销记录都会被丢弃。要留住现在这份，先「文件 › 保存」。'));
+    const go = makeButton('新建空白画板', 'primary');
+    go.dataset['act'] = 'new-document';
+    go.addEventListener('click', () => {
+      this.host.newDocument();
+      this.close();
+    });
+    box.appendChild(go);
+    return box;
+  }
 
   private documentBody(): HTMLElement {
     const box = document.createElement('div');

@@ -270,6 +270,11 @@ describe('构造参数行（2.7：轨迹的采样与区间、迭代的深度）'
     const rows = rowsOf(input([locus({ field: 'sampleCount', value: 100 }, { field: 'tMin', value: null }, { field: 'tMax', value: null })], [21]));
     expect(rowBy(rows, '取样起点').value).toBe('');
     expect(rowBy(rows, '取样起点').action).toMatchObject({ field: 'tMin' });
+    // 空框要有灰字说明「空 = 整条路径」：两个空输入框否则看着像参数没读到
+    const hinted = rowsOf(
+      input([locus({ field: 'sampleCount', value: 100 }, { field: 'tMin', value: null, placeholder: '整条路径' }, { field: 'tMax', value: null })], [21])
+    );
+    expect(rowBy(hinted, '取样起点').placeholder).toBe('整条路径');
   });
 
   it('迭代深度被参数代管时是「带理由的只读行」，不是灰一个框不解释', () => {

@@ -80,6 +80,11 @@ export interface ShellHost {
    */
   useObject(id: number): boolean;
   /**
+   * 文件 › 新建画板：换一份空白文档（与「打开另一份文件」同一条换纸路径），
+   * 对象、页面、撤销栈与动画账都不保留。
+   */
+  newDocument(): void;
+  /**
    * 一次显式保存真的写出去了：外壳据此把这份文档记进「最近」并清掉未保存草稿。
    * 打开与新建不走这里（它们本来就要换整份 `Document`）。
    */

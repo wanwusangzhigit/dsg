@@ -106,6 +106,7 @@ function makeHost() {
     },
     // 这个假宿主没有工具状态机：列表行一律走「切换选择」那条老路
     useObject: () => false,
+    newDocument: () => {},
     saved: () => undefined,
     commit: <R,>(plan: EditPlan<R>, mutate: () => R): R => {
       freezeAnim();

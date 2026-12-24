@@ -154,6 +154,7 @@ export function rowControl(r: PropertyRow, run: (action: UiAction) => void): HTM
     if (r.max !== undefined) inp.max = String(r.max);
     if (r.step !== undefined) inp.step = String(r.step);
   }
+  if (r.placeholder !== undefined) inp.placeholder = r.placeholder;
   inp.value = String(r.value);
   inp.dataset['value'] = String(r.value);
   inp.addEventListener('change', () => {

@@ -1018,10 +1018,11 @@ export class App implements ShellHost {
     this.draft?.saved(name, bytes);
   }
 
-  /** 欢迎页的「新建文档」：换回空白页并把下载名复位 */
+  /** 欢迎页与「文件 › 新建画板」共用：换回空白页、下载名复位，并把后果说给状态栏 */
   newDocument(): void {
     this.fileName = '未命名';
     this.resetPage();
+    this.notice('已新建画板：空白一页，撤销栈已清空');
   }
 
   /**

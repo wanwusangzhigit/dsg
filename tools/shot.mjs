@@ -105,6 +105,7 @@ async function main() {
     await verifyExamples(cdp, sessionId);
     await verifyLocus(cdp, sessionId);
     await verifyObjectList(cdp, sessionId);
+    await verifyNewDocument(cdp, sessionId);
 
     // 页面报错必须浮出来：白屏也能截出一张全黑的图，只比对像素是查不出「模块根本没跑起来」的
     const consoleErrors = await evaluate(cdp, sessionId, 'window.__errors ?? []').catch(() => []);
@@ -3140,7 +3141,89 @@ async function verifyLocus(cdp, sessionId) {
     locus !== null && locus.kind === 'locus' && locus.curves === 1 && locus.points >= 2,
     json(locus)
   );
+  // 构造参数：面板三行必须与 payload 同源（空区间是空串，不是 0）
+  const locusId = await evaluate(cdp, sessionId, `__app.app.page.items().find((i) => i.type === 0x0060).id`);
+  const payload = await evaluate(
+    cdp,
+    sessionId,
+    `(() => {
+      const v = __app.app.page.scene.node(${locusId}).params.value;
+      return { sampleCount: v.sampleCount, tMin: v.tMin, tMax: v.tMax };
+    })()`
+  );
+  await evaluate(cdp, sessionId, `__app.app.run({ kind: 'object', op: 'select', ids: [${locusId}] })`);
+  const rows = await evaluate(
+    cdp,
+    sessionId,
+    `(() => [...document.querySelectorAll('#props [data-row^="param-"]')].map((r) => ({
+      key: r.dataset.row,
+      label: r.querySelector('label')?.textContent ?? '',
+      value: r.querySelector('input')?.value ?? '',
+      placeholder: r.querySelector('input')?.placeholder ?? ''
+    })))()`
+  );
+  const shown = Object.fromEntries(rows.map((r) => [r.label, r.value]));
+  check(
+    '轨迹属性面板三行与 payload 一致：采样段数取原值，未填的区间显示为空',
+    shown['采样段数'] === String(payload.sampleCount) &&
+      shown['取样起点'] === (payload.tMin === null ? '' : String(payload.tMin)) &&
+      shown['取样终点'] === (payload.tMax === null ? '' : String(payload.tMax)),
+    json({ payload, rows })
+  );
+  // 空框里要有灰字「整条路径」：否则两个空框看着像参数没读到
+  const hinted = rows.filter((r) => (r.key.startsWith('param-tMin') || r.key.startsWith('param-tMax')) && r.value === '');
+  check('空的取样区间给出「整条路径」灰字提示', hinted.length > 0 && hinted.every((r) => r.placeholder === '整条路径'), json(hinted));
+  await evaluate(cdp, sessionId, `__app.app.run({ kind: 'object', op: 'param', ids: [${locusId}], field: 'sampleCount', value: 24 })`);
+  const written = await evaluate(
+    cdp,
+    sessionId,
+    `(() => {
+      const node = __app.app.page.scene.node(${locusId});
+      return { sampleCount: node === undefined ? null : node.params.value.sampleCount, still: node !== undefined };
+    })()`
+  );
+  check('改采样段数写回 payload（不是只改界面），对象仍在页上', written.sampleCount === 24 && written.still, json(written));
   await shoot(cdp, sessionId, 'locus-aggregate');
+}
+
+/**
+ * 文件 › 新建画板：这张卡片过去走「这一步还没有接通」的兜底，现在要真的换一份空白文档。
+ * 放在验收最后跑：它会把当前场景清掉。
+ */
+async function verifyNewDocument(cdp, sessionId) {
+  await navigate(cdp, sessionId, `${BASE}/?welcome=off`);
+  await evaluate(cdp, sessionId, `__app.scenario('medial', 0)`);
+  await settle(cdp, sessionId);
+  await clickSel(cdp, sessionId, '#menubar button[data-menu="file"]');
+  await clickSel(cdp, sessionId, '#pop [data-key="file:new"]');
+  const card = await evaluate(
+    cdp,
+    sessionId,
+    `(() => {
+      const el = document.querySelector('#dialogs .dialog');
+      return {
+        title: el?.querySelector('h2')?.textContent ?? '',
+        hasButton: document.querySelector('[data-act="new-document"]') !== null
+      };
+    })()`
+  );
+  check('文件 › 新建画板打开的是真卡片，不是「这一步还没有接通」', card.title.includes('新建画板') && card.hasButton, json(card));
+  await clickSel(cdp, sessionId, '[data-act="new-document"]');
+  const after = await evaluate(
+    cdp,
+    sessionId,
+    `(() => ({
+      objects: __app.app.page.items().length,
+      dialog: document.querySelector('#dialogs .dialog') !== null,
+      notice: __app.app.report().notice
+    }))()`
+  );
+  check(
+    '新建之后：卡片关闭、画布清空、提示行说清已新建',
+    after.objects === 0 && after.dialog === false && String(after.notice).includes('新建画板'),
+    json(after)
+  );
+  await shoot(cdp, sessionId, 'new-document');
 }
 
 /**

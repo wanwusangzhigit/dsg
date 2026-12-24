@@ -49,7 +49,11 @@ function numbersOf(page: Page, id: number): readonly NumCell[] {
       cells.push({ field, value: value.depth ?? null, readonlyReason: `深度由参数 ${page.displayNameOf(source)} 控制，改那个参数` });
       continue;
     }
-    cells.push({ field, value: value[field] ?? null });
+    const v = value[field] ?? null;
+    // 轨迹的区间端点留空 = 用宿主整条路径。框里给一句灰字，否则两个空框看着像「参数丢了」
+    const placeholder =
+      node.params.type === ObjType.LOCUS && (field === 'tMin' || field === 'tMax') && v === null ? '整条路径' : undefined;
+    cells.push({ field, value: v, placeholder });
   }
   return cells;
 }
