@@ -1,6 +1,6 @@
 {
-  "name": "dsg-sketchpad",
-  "version": "0.0.1",
+  "name": "dsgpad",
+  "version": "1.0.0",
   "license": "AGPL-3.0-only",
   "type": "module",
   "description": "几何画板（重制版）— 动态几何环境，含 .dsg → SVG / PNG 的渲染 API 与命令行",
