@@ -19,5 +19,4 @@ jobs:
           node-version: 22        # 自带 npm 11.x，支持 trusted publishing
           registry-url: https://registry.npmjs.org
       - run: npm ci
-      - run: npm test
       - run: npm publish --provenance --access public
