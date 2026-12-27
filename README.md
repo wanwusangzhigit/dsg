@@ -72,6 +72,19 @@ locus(P, M, { sampleCount: 200 });   // M 随 P 运动的轨迹
 
 每次调用返回对象 id，父项按 id 引用；代码创建的对象与手画的完全一样，可选中、可拖动、可撤销、随 `.dsg` 保存。控制台里也可以直接用 `sketchpad.point(...)` 等全局方法。
 
+不打开网页也能作图：Node / VS Code 里用 `createSketch()`，同一套函数名，导出 SVG / PNG / `.dsg`：
+
+```js
+import { writeFileSync } from 'node:fs';
+import { createSketch } from 'dsgpad';
+
+const s = createSketch({ width: 800, height: 600 });
+const A = s.point(0, 0);
+const B = s.point(4, 0);
+s.segment(A, B);
+writeFileSync('ab.svg', s.svg());
+```
+
 ### 插入 SVG
 
 ```js

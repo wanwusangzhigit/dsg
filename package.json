@@ -23,7 +23,8 @@
   "files": [
     "dist",
     "bin",
-    "examples"
+    "examples",
+    "docs"
   ],
   "engines": {
     "node": ">=20"

@@ -165,3 +165,21 @@ export class TextCache {
 function safePx(v: number, fallback: number): number {
   return Number.isFinite(v) && v > 0 ? v : fallback;
 }
+
+/**
+ * 无浏览器时的文本度量替身：全角字符按 1em、其余按 0.55em 估宽，行盒按 0.8 / 0.2 em。
+ * SVG 里文字最终由浏览器用自己的字体排，这份估值只影响对齐与换行后的外框，不影响字形。
+ *
+ * 放在本文件而不是 `index.ts`：Node 作图 API（`src/sketch.ts`）与渲染入口都要用它，
+ * 两边都从 `render/text` 取，才不会有第二份估值。
+ */
+export function approximateTextMeasurer(): TextMeasurer {
+  return (content, _font, sizePx) => {
+    let width = 0;
+    for (const ch of content) {
+      const cp = ch.codePointAt(0) ?? 0;
+      width += cp >= 0x2e80 ? sizePx : sizePx * 0.55;
+    }
+    return { widthPx: width, ascentPx: sizePx * 0.8, descentPx: sizePx * 0.2 };
+  };
+}

@@ -4,11 +4,13 @@
 
 - 入口模块：`https://dsg-pro.pages.dev/api.js`（本地开发：`http://127.0.0.1:5173/api.js`）
 - 全局对象：`window.sketchpad`（方法与模块导出一致）
-- 前置条件：调用发生在**本站编辑器页面**内。第三方页面单独 `import` 会抛「没有找到画板」。
+- 浏览器用法要求调用发生在**本站编辑器页面**内：第三方页面单独 `import` 会抛「没有找到画板」。
+- 不打开网页也能作图：Node / VS Code 里用 `createSketch()`，见 [在 Node / VS Code 中作图](#在-node--vs-code-中作图)。
 
 ## 目录
 
 - [快速开始](#快速开始)
+- [在 Node / VS Code 中作图](#在-node--vs-code-中作图)
 - [坐标与单位](#坐标与单位)
 - [通用约定](#通用约定)
 - [函数参考](#函数参考)
@@ -44,6 +46,72 @@ sketchpad.geometryOf(B);       // { kind: 'point', p: { x: 4, y: 0 } }
 ```
 
 每次调用都会立刻重绘画布，并往撤销栈压入一条记录（`Ctrl+Z` 可撤）。
+
+## 在 Node / VS Code 中作图
+
+不需要打开网页：`createSketch()` 在 Node 里建一个无界面的画板，函数名与浏览器一一对应，导出走同一条渲染链。
+
+### 安装
+
+```bash
+npm install dsgpad
+```
+
+在仓库里开发时先 `npm ci && npm run build:pkg`，再从 `./dist/index.js` 引入。
+
+### 最小脚本（triangle.mjs）
+
+```js
+import { writeFileSync } from 'node:fs';
+import { createSketch } from 'dsgpad';
+
+const s = createSketch({ width: 800, height: 600 });
+
+const A = s.point(0, 0);
+const B = s.point(4, 0);
+const C = s.point(0, 3);
+
+s.segment(A, B); s.segment(B, C); s.segment(C, A);
+
+const M = s.midpoint(A, B);
+s.circle(M, A);
+
+writeFileSync('triangle.svg', s.svg());       // SVG 文本
+writeFileSync('triangle.dsg', s.bytes());     // 普通 .dsg 文档
+```
+
+```bash
+node triangle.mjs
+```
+
+### 导出 PNG
+
+```js
+import { readFileSync, writeFileSync } from 'node:fs';
+import { renderPng } from 'dsgpad/png';
+
+writeFileSync('triangle.png', renderPng(readFileSync('triangle.dsg'), { scale: 2 }));
+```
+
+`dsgpad/png` 依赖可选原生包 `@napi-rs/canvas`；只画 SVG / `.dsg` 时不需要它。
+
+### 在 VS Code 里
+
+- 包带 `.d.ts`，`import { createSketch } from 'dsgpad'` 直接有补全与类型检查。
+- `.mjs` 用 `node triangle.mjs`；TypeScript 用 `tsx triangle.ts`（或 `node --experimental-strip-types`）。
+- 想边写边看：每次运行写出 `triangle.svg`，用 VS Code 的 SVG 预览打开；也可以在 `package.json` 里加 `"draw": "node triangle.mjs"`。
+- `s.document` 是底层文档，页数、样式、多页操作都从那里进。
+
+### 与浏览器 API 的差别
+
+| 项 | 浏览器 `/api.js` | Node `createSketch()` |
+| --- | --- | --- |
+| 入口 | `import … from '/api.js'` 或 `sketchpad.*` | `createSketch()` 返回同一组函数 |
+| 撤销 | 有（每次构造一条记录） | 无（脚本里没有撤销） |
+| 导出 | 画布导出 / `currentApp()` | `svg()`、`bytes()`、`renderPng()` |
+| 坐标 | 当前页的世界坐标 | 新建文档的世界坐标 |
+
+其余完全一致：父项要求、中文错误文案、轨迹语义、几何求值都是同一套实现。
 
 ## 坐标与单位
 
@@ -231,8 +299,9 @@ app.refresh();                     // 需要时手动同步一次
 
 ## 限制与常见问题
 
-**必须在编辑器页面里调用。**
+**浏览器模块必须在编辑器页面里调用。**
 `/api.js` 不自己起画板，只从 `window.sketchpad` 取当前实例；在第三方页面 import 会抛「没有找到画板」。
+要在任意 Node 脚本 / VS Code 里作图，用 `createSketch()`（见上文），它自己建文档，不依赖页面。
 
 **父项必须存在且当前有效。**
 删除的对象、退化（如两圆相离导致无交点）的对象不能作父项，API 会报「不在当前页」或「当前无效」。
