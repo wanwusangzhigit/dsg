@@ -105,6 +105,7 @@ async function main() {
     await verifyExamples(cdp, sessionId);
     await verifyLocus(cdp, sessionId);
     await verifyObjectList(cdp, sessionId);
+    await verifyDrawApi(cdp, sessionId);
     await verifyNewDocument(cdp, sessionId);
 
     // 页面报错必须浮出来：白屏也能截出一张全黑的图，只比对像素是查不出「模块根本没跑起来」的
@@ -3184,6 +3185,66 @@ async function verifyLocus(cdp, sessionId) {
   );
   check('改采样段数写回 payload（不是只改界面），对象仍在页上', written.sampleCount === 24 && written.still, json(written));
   await shoot(cdp, sessionId, 'locus-aggregate');
+}
+
+/**
+ * 代码作图 API（`/api.js` 的作图部分）：在真实页面里用 `sketchpad.*` 画一条链，
+ * 断言对象真的进了文档、几何对得上、非法调用给中文错误、代码构造也能撤销。
+ */
+async function verifyDrawApi(cdp, sessionId) {
+  await navigate(cdp, sessionId, `${BASE}/?welcome=off`);
+  await evaluate(cdp, sessionId, `__app.scenario('medial', 0)`);
+  await settle(cdp, sessionId);
+  const made = await evaluate(
+    cdp,
+    sessionId,
+    `(() => {
+      const s = sketchpad;
+      const before = __app.app.page.items().length;
+      const a = s.point(0, 0);
+      const b = s.point(4, 0);
+      const c = s.point(0, 3);
+      const seg = s.segment(a, b);
+      const cir = s.circle(a, b);
+      const ln = s.line(a, b);
+      const mid = s.midpoint(a, b);
+      const hit = s.intersection(ln, cir);
+      const g = s.geometryOf(mid);
+      let refused = '';
+      try { s.perpendicular(a, c); } catch (e) { refused = String(e && e.message ? e.message : e); }
+      return {
+        before,
+        after: __app.app.page.items().length,
+        mid: g && g.kind === 'point' ? { x: g.p.x, y: g.p.y } : null,
+        hitOk: s.geometryOf(hit) !== null,
+        refused
+      };
+    })()`
+  );
+  check(
+    '代码作图：点 / 线段 / 圆 / 直线 / 中点 / 交点都进了文档，中点几何是 (2,0)',
+    made.after === made.before + 8 &&
+      made.mid !== null &&
+      Math.abs(made.mid.x - 2) < 1e-9 &&
+      Math.abs(made.mid.y) < 1e-9 &&
+      made.hitOk === true,
+    json(made)
+  );
+  check(
+    '代码作图的错误是中文人话（把点当线用）',
+    String(made.refused).includes('需要') && String(made.refused).includes('线段'),
+    json(made.refused)
+  );
+  const undone = await evaluate(
+    cdp,
+    sessionId,
+    `(() => {
+      const before = __app.app.page.items().length;
+      __app.app.undo();
+      return { before, after: __app.app.page.items().length, label: __app.app.report().status };
+    })()`
+  );
+  check('代码构造进撤销栈：一次 undo 撤掉最后一步', undone.after === undone.before - 1, json(undone));
 }
 
 /**

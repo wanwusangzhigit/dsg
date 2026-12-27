@@ -20,6 +20,7 @@
  */
 
 import type { Geometry } from '../core/geometry/geometry';
+import { ok, type Result } from '../core/result';
 import { clampDecimals } from '../core/geometry/measure';
 import { ObjType } from '../core/objects/types';
 import type { Params } from '../core/objects/params';
@@ -596,10 +597,19 @@ export class Page {
    * 退化处理与 `applyIntent` 一致：`Scene.add` 会入库并标 invalid，这里把它当失败报出来，由调用方决定提示还是回滚。
    */
   add(params: Params, parents: readonly number[] = [], opts: { implicit?: boolean } = {}): { id: number; ok: boolean } {
+    const r = this.addOrFault(params, parents, opts);
+    return r.ok ? { id: r.value, ok: true } : { id: -1, ok: false };
+  }
+
+  /**
+   * 与 `add` 走同一条路，但把内核的失败原因原样带出来——代码 API 需要说清「为什么没作成」，
+   * 而 `add` 的布尔返回只够界面用。失败时场景里不会留下半个对象：`Scene.add` 在链接父项失败时就不插节点。
+   */
+  addOrFault(params: Params, parents: readonly number[] = [], opts: { implicit?: boolean } = {}): Result<number> {
     const r = this.scene.add(params, parents);
-    if (!r.ok) return { id: -1, ok: false };
+    if (!r.ok) return r;
     this.decorate([r.value.id], opts.implicit === true ? null : r.value.id);
-    return { id: r.value.id, ok: true };
+    return ok(r.value.id);
   }
 
   /**

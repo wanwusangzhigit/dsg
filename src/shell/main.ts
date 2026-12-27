@@ -12,6 +12,7 @@
 
 import { App, type ShellDom } from './app';
 import type { InsertSvgOptions } from './app';
+import { createDrawingApi } from './draw_api';
 import { browserStorage, loadPrefs, savePrefs } from './prefs_store';
 import { desktopBridge, type DesktopBridge } from './desktop';
 import { SCENARIOS, type Scenario } from './scenarios';
@@ -285,11 +286,12 @@ export function boot(): AppWindow {
     },
     insertSvg: (svg, options) => app.insertSvg(svg, options)
   };
-  // `__app` 是验收装置；`sketchpad` 是给外部脚本/控制台用的稳定名字，
-  // 只暴露「当前画板 + 插入 SVG」这一小块，不把内部状态整本交出去。
+  // `__app` 是验收装置；`sketchpad` 是给外部脚本/控制台用的稳定名字：
+  // 当前画板 + 插入 SVG + 一套作图函数（点/线/圆/交点/轨迹…），不把内部状态整本交出去。
   const sketchpad = {
     app,
-    insertSvg: (svg: string, options?: InsertSvgOptions): Promise<number> => app.insertSvg(svg, options)
+    insertSvg: (svg: string, options?: InsertSvgOptions): Promise<number> => app.insertSvg(svg, options),
+    ...createDrawingApi(app)
   };
   Object.assign(window, { __app: api, sketchpad });
 

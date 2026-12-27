@@ -7,7 +7,7 @@
 
 一个在浏览器里运行的动态几何环境：点、线、圆都是**可拖动的真实构造**，拖动任意自由点，依赖它的图形会实时重算。同一份文档也能在 Node 侧渲染为 SVG / PNG，并打包成 Electron 桌面应用。
 
-> [在线体验](https://dsg-pro.pages.dev) · [作图样例](https://dsg-pro.pages.dev/examples/) · [快速开始](#快速开始) · [代码 API](#代码-api插入-svg)
+> [在线体验](https://dsg-pro.pages.dev) · [作图样例](https://dsg-pro.pages.dev/examples/) · [快速开始](#快速开始) · [代码 API](#代码-api用代码作图)
 
 ## 特性
 
@@ -20,7 +20,7 @@
 | 演示 | 全屏演示、白板笔批注与橡皮、激光笔；桌面端支持多显示器投影镜像 |
 | 教学与题目 | 新手教学分步引导；条件作图自动求解；内置作图样例，打开即可拖动验证 |
 | 文档 | `.dsg` 文档读写、多页、撤销重做、未保存缓存、导入导出 SVG / PNG / PDF |
-| 扩展 | 浏览器内 `Sketchpad` 代码 API（插入 SVG）；Node 渲染 API 与 `dsg-render` 命令行 |
+| 扩展 | 浏览器内 `/api.js` 代码作图（点 / 线 / 圆 / 交点 / 轨迹 / 插入 SVG）；Node 渲染 API 与 `dsg-render` 命令行 |
 
 ## 快速开始
 
@@ -55,9 +55,24 @@ npm run dev:web
 - 过圆外一点作切线
 - 圆与直线相切
 
-## 代码 API：插入 SVG
+## 代码 API：用代码作图
 
-站点导出一个稳定的 ES 模块 `/api.js`，可把 SVG 作为**文档对象**插入当前画布（可选中、可保存、随 `.dsg` 往返）：
+站点导出一个稳定的 ES 模块 `/api.js`：可以在同源页面或浏览器控制台里直接作图（点、线、圆、交点、轨迹），也能把 SVG 作为图片插入画布。完整参考见 [docs/api.md](docs/api.md)。
+
+```js
+import { point, pointOnPath, segment, midpoint, locus } from '/api.js';
+
+const A = point(0, 0);
+const B = point(4, 0);
+const P = pointOnPath(segment(A, B), 0.3);
+const M = midpoint(P, A);
+
+locus(P, M, { sampleCount: 200 });   // M 随 P 运动的轨迹
+```
+
+每次调用返回对象 id，父项按 id 引用；代码创建的对象与手画的完全一样，可选中、可拖动、可撤销、随 `.dsg` 保存。控制台里也可以直接用 `sketchpad.point(...)` 等全局方法。
+
+### 插入 SVG
 
 ```js
 import { insertSvg, currentApp } from '/api.js';
@@ -79,7 +94,7 @@ console.log(currentApp().page.scene.geometryOf(id)?.kind); // image
 
 返回新对象 id 的 `Promise`。浏览器控制台里也可以直接 `await sketchpad.insertSvg(svg, { width: 3 })`。
 
-该模块依赖页面上的画板实例，因此只在**本站页面**内有效；在第三方页面单独 import 会提示找不到画板。完整说明见 [API 文档](src/shell/api.ts)。
+该模块依赖页面上的画板实例，因此只在**本站页面**内有效；在第三方页面单独 import 会提示找不到画板。完整说明见 [docs/api.md](docs/api.md)。
 
 ## 条件作图
 
